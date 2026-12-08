@@ -21,13 +21,14 @@ done
 [ -n "$SDKS" ] || { echo '找不到 iPhoneOS 或 iPhoneSimulator SDK。' >&2; exit 1; }
 BUILD=$DROPBRIDGE_IOS_BUILD
 OUT=$DROPBRIDGE_OUTPUT_DIR
+SIMULATOR_ARCH=$(uname -m)
 mkdir -p "$BUILD" "$OUT"
 digest=$(python3 scripts/source_sha.py --print-only)
 set --
 for sdk in $SDKS; do
   case "$sdk" in
     iphoneos) target=aarch64-apple-ios;;
-    iphonesimulator) case "$(uname -m)" in arm64) target=aarch64-apple-ios-sim;; x86_64) target=x86_64-apple-ios;; *) exit 2;; esac;;
+    iphonesimulator) case "$SIMULATOR_ARCH" in arm64) target=aarch64-apple-ios-sim;; x86_64) target=x86_64-apple-ios;; *) exit 2;; esac;;
   esac
   rustup target add "$target"
   cargo build -p dropbridge-mobile --lib --release --locked --target "$target"
@@ -54,9 +55,12 @@ ln -s "$BUILD/DropBridge.xcframework" "$project/DropBridge.xcframework"
 cd "$project"
 xcodegen generate
 for sdk in $SDKS; do
-  case "$sdk" in iphoneos) dest=iOS;; iphonesimulator) dest='iOS Simulator';; esac
+  case "$sdk" in
+    iphoneos) dest=iOS; arch=arm64;;
+    iphonesimulator) dest='iOS Simulator'; arch=$SIMULATOR_ARCH;;
+  esac
   xcodebuild -project DropBridge.xcodeproj -scheme DropBridge -derivedDataPath "$DROPBRIDGE_IOS_DERIVED_DATA" \
-    -destination "generic/platform=$dest" -sdk "$sdk" -configuration Debug CODE_SIGNING_ALLOWED=NO build
+    -destination "generic/platform=$dest" -sdk "$sdk" -configuration Debug "ARCHS=$arch" CODE_SIGNING_ALLOWED=NO build
   app="$DROPBRIDGE_IOS_DERIVED_DATA/Build/Products/Debug-$sdk/DropBridge.app"
   test -x "$app/DropBridge"
   file "$app/DropBridge"
