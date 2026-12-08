@@ -34,3 +34,11 @@ The public tree retains the LocalSend pin and the checksummed patch set. Run `sh
 The workflows use Rust 1.97.1 and locked Rust dependencies. Android uses AGP 8.6.1, Gradle 8.9, JDK 17, SDK 35, NDK 28.2.13676358 and cargo-ndk 4.1.2. iOS checks Xcode and the installed SDKs and uses a SHA256-pinned XcodeGen 2.44.1 release. Platform jobs record actual tool and source identities. A repository owner can dispatch either workflow. A source push on `cloud-qa/**` also starts verification.
 
 Each successful package action publishes `ARTIFACT_PROVENANCE.json`, `SHA256SUMS.txt`, signing information and the relevant runtime or static evidence. For two packages to be treated as same-source, compare both commit and source tree hash. Windows smoke runs the actual embedded daemon and does not validate desktop UI interaction. The macOS job exercises Apple Silicon and inspects Intel slices. The Android QA key is runner-generated. An existing installation signed with a different key will need a separate authorized test environment. The iPhoneOS package is unsigned and cannot be installed directly. Physical device and native wireless interoperability remain separate from hosted QA.
+
+## iOS IPA 與簽章
+
+`sh scripts/build-ios.sh both app` 在 Xcode runner 產出裝置 App ZIP、Simulator App ZIP、XCFramework 與 `DropBridge-iphoneos-unsigned.ipa`。IPA 的 `Payload/DropBridge.app` 與同一批裝置 App ZIP 使用同一份執行檔及 Info.plist。此封裝供合法簽章作業使用，尚無可安裝到 iPhone 的簽章或 provisioning profile。
+
+Development Signed IPA 由 Xcode archive 使用受授權團隊及開發憑證匯出，註冊裝置及 Developer Mode 依 Apple 流程設定。Distribution Signed IPA 依受授權的 TestFlight、App Store 或註冊裝置散布方式，由 Xcode archive 選用對應 distribution provisioning 匯出。兩者應各自保留簽章、隔離受保護的 GitHub Secrets，以及匯出日誌。現行預覽建置提供未簽章產物與 Simulator 產物。[Xcode 裝置散布](https://developer.apple.com/documentation/xcode/distributing-your-app-to-registered-devices) · [Xcode 選擇散布方式](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
+
+平台驗收可透過 workflow dispatch 選擇 Android 專項。iOS 專項使用 `ios.yml`。共用 Rust 協議變動及 release candidate 依影響範圍執行全平台矩陣。單平台回執各自記錄其建置提交。

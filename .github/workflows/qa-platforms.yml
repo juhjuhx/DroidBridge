@@ -2,6 +2,12 @@ name: Hosted platform QA
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Hosted QA scope
+        type: choice
+        options: [all, android]
+        default: all
   push:
     branches: ['cloud-qa/**']
     paths:
@@ -28,6 +34,7 @@ env:
 
 jobs:
   linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all'
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +75,7 @@ jobs:
           retention-days: 14
 
   macos:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -107,6 +115,7 @@ jobs:
           retention-days: 14
 
   windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all'
     runs-on: windows-2022
     timeout-minutes: 40
     steps:
@@ -187,5 +196,81 @@ jobs:
         with:
           name: DroidBridge-Android-ARM64-${{ github.sha }}
           path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          retention-days: 14
+
+  android-emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and validate same-signer APKs for the x86_64 emulator
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.1 --profile minimal --target x86_64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' \
+            emulator 'system-images;android-35;google_apis;x86_64'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/android-emulator-delivery"
+          sh scripts/fetch-upstream.sh
+          sh scripts/build-android.sh x86_64 upgrade-pair
+          out="$DROPBRIDGE_OUTPUT_DIR"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          for role in upgrade-baseline debug; do
+            "$signer" verify --print-certs "$out/DropBridge-x64-$role.apk" \
+              | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' > "$out/SIGNER-$role.txt"
+            grep -Eq '^[0-9a-f]{64}$' "$out/SIGNER-$role.txt"
+          done
+          cmp "$out/SIGNER-upgrade-baseline.txt" "$out/SIGNER-debug.txt"
+      - name: Test installed APKs and upgrade on Android API 35
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/android-emulator-delivery"
+          export ADB="$ANDROID_HOME/platform-tools/adb"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/dropbridge-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          emulator="$ANDROID_HOME/emulator/emulator"
+          "$emulator" -accel-check
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name dropbridge_qa --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          "$emulator" -avd dropbridge_qa -accel on -no-window -no-audio -no-snapshot -no-boot-anim \
+            -gpu swiftshader > "$out/EMULATOR.txt" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 240s "$ADB" wait-for-device
+          for attempt in $(seq 1 90); do
+            if [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            kill -0 "$emulator_pid"
+            sleep 2
+          done
+          test "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          "$ADB" shell input keyevent KEYCODE_WAKEUP
+          "$ADB" shell wm dismiss-keyguard
+          python3 scripts/test-android-emulator.py "$out" | tee "$out/ANDROID_RUNTIME.txt"
+          python3 scripts/ci-receipt.py "$out" android-x86_64-api35 'same ephemeral CI debug signer for version 1 and 2' \
+            'JNI/WebView, Guest and cancellation, SAF export, native Sharesheet, background and in-place update' \
+            DropBridge-x64-debug.apk DropBridge-x64-upgrade-baseline.apk ANDROID_SIMULATOR.png ANDROID_SHARE.png
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: DroidBridge-Android-Emulator-diagnostics-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/android-emulator-delivery/*.png
+            ${{ runner.temp }}/android-emulator-delivery/*.txt
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DroidBridge-Android-Emulator-${{ github.sha }}
+          path: ${{ runner.temp }}/android-emulator-delivery/
           if-no-files-found: error
           retention-days: 14

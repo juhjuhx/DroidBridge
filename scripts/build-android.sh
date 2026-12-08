@@ -1,6 +1,5 @@
 #!/bin/sh
-# DropBridge Android arm64 delivery: Rust cdylib -> JNI libs -> debug APK.
-# Large toolchain outputs live on the external SSD; no emulator is used.
+# Build one Android ABI with native Rust JNI and package the APK.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/scripts/build-env.sh"
@@ -10,30 +9,44 @@ dropbridge_build_env "$ROOT" android artifacts/releases/0.1.0-preview/android
 : "${JAVA_HOME:?set JAVA_HOME to JDK 17}"
 export PATH="$JAVA_HOME/bin:$PATH"
 
-rustup target add aarch64-linux-android
+ABI=${1:-arm64-v8a}
+MODE=${2:-app}
+case "$ABI/$MODE" in
+  arm64-v8a/app) target=aarch64-linux-android; arch=arm64; machine='ARM aarch64';;
+  x86_64/app|x86_64/upgrade-pair) target=x86_64-linux-android; arch=x64; machine='x86-64';;
+  *) echo 'usage: build-android.sh [arm64-v8a|x86_64] [app|upgrade-pair]' >&2; exit 2;;
+esac
+export DROPBRIDGE_ANDROID_ABI=$ABI
+rustup target add "$target"
 command -v cargo-ndk >/dev/null 2>&1 || { echo "需要已安裝的 cargo-ndk" >&2; exit 1; }
 
 JNI=$DROPBRIDGE_ANDROID_JNI
-mkdir -p "$JNI/arm64-v8a"
+mkdir -p "$JNI/$ABI"
 cd "$ROOT"
-cargo ndk -t arm64-v8a --platform 26 -o "$JNI" \
+cargo ndk -t "$ABI" --platform 26 -o "$JNI" \
   build -p dropbridge-mobile --release --features android-jni --locked
 
-file "$JNI/arm64-v8a/libdropbridge_mobile.so" | grep -q 'ELF 64-bit.*ARM aarch64' || {
-  echo "missing arm64 native library" >&2
+file "$JNI/$ABI/libdropbridge_mobile.so" | grep -q "ELF 64-bit.*$machine" || {
+  echo "missing $ABI native library" >&2
   exit 1
 }
 
 cd "$ROOT/platform/android"
-./gradlew assembleDebug --no-daemon --max-workers=2 \
-  "-Djava.io.tmpdir=$TMPDIR" --project-cache-dir "$DROPBRIDGE_GRADLE_PROJECT_CACHE" \
-  "-Pkotlin.project.persistent.dir=$DROPBRIDGE_GRADLE_PROJECT_CACHE/kotlin"
 APK="$DROPBRIDGE_ANDROID_BUILD/app/outputs/apk/debug/app-debug.apk"
-test -f "$APK" || { echo "APK not produced" >&2; exit 1; }
-
 OUT=$DROPBRIDGE_OUTPUT_DIR
 mkdir -p "$OUT"
-cp "$APK" "$OUT/DropBridge-arm64-debug.apk"
-( cd "$OUT" && shasum -a 256 DropBridge-arm64-debug.apk > APK_SHA256.txt )
-echo "Android build complete: $OUT/DropBridge-arm64-debug.apk"
-shasum -a 256 "$OUT/DropBridge-arm64-debug.apk"
+build_apk() {
+  name=$1; shift
+  ./gradlew assembleDebug --no-daemon --max-workers=2 \
+    "-Djava.io.tmpdir=$TMPDIR" --project-cache-dir "$DROPBRIDGE_GRADLE_PROJECT_CACHE" \
+    "-Pkotlin.project.persistent.dir=$DROPBRIDGE_GRADLE_PROJECT_CACHE/kotlin" "$@"
+  test -f "$APK"
+  cp "$APK" "$OUT/$name"
+}
+if [ "$MODE" = upgrade-pair ]; then
+  build_apk DropBridge-x64-upgrade-baseline.apk -PdropbridgeUpgradeBaseline
+fi
+name="DropBridge-$arch-debug.apk"
+build_apk "$name"
+( cd "$OUT" && shasum -a 256 "$name" > APK_SHA256.txt )
+cat "$OUT/APK_SHA256.txt"

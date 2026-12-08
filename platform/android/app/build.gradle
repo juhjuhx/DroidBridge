@@ -5,6 +5,21 @@ plugins {
 if (System.getenv('DROPBRIDGE_ANDROID_BUILD')) {
     layout.buildDirectory.set(file("${System.getenv('DROPBRIDGE_ANDROID_BUILD')}/app"))
 }
+def nativeAbi = System.getenv('DROPBRIDGE_ANDROID_ABI') ?: 'arm64-v8a'
+if (!(nativeAbi in ['arm64-v8a', 'x86_64'])) {
+    throw new GradleException('Unsupported DropBridge Android ABI')
+}
+def upgradeBaseline = providers.gradleProperty('dropbridgeUpgradeBaseline').isPresent()
+if (upgradeBaseline && nativeAbi != 'x86_64') {
+    throw new GradleException('Upgrade fixtures require the x86_64 emulator ABI')
+}
+def qaSigning = ['KEYSTORE', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].collectEntries { name ->
+    [(name): System.getenv("DROPBRIDGE_QA_${name}")]
+}
+def hasQaSigner = qaSigning.values().any { it }
+if (hasQaSigner && (!qaSigning.values().every { it } || !file(qaSigning.KEYSTORE).isFile())) {
+    throw new GradleException('Configure the complete Android QA signing environment')
+}
 android {
     if (System.getenv('DROPBRIDGE_ANDROID_JNI')) {
         sourceSets.main.jniLibs.setSrcDirs([System.getenv('DROPBRIDGE_ANDROID_JNI')])
@@ -16,11 +31,26 @@ android {
         applicationId 'com.dropbridge.app'
         minSdk 26
         targetSdk 35
-        versionCode 1
+        versionCode(upgradeBaseline ? 1 : 2)
         versionName '0.1.0'
-        ndk { abiFilters 'arm64-v8a' }
+        ndk { abiFilters(nativeAbi) }
     }
-    buildTypes { release { minifyEnabled false } }
+    signingConfigs {
+        if (hasQaSigner) {
+            qa {
+                storeFile file(qaSigning.KEYSTORE)
+                storePassword qaSigning.STORE_PASSWORD
+                keyAlias qaSigning.KEY_ALIAS
+                keyPassword qaSigning.KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (hasQaSigner) signingConfig signingConfigs.qa
+        }
+        release { minifyEnabled false }
+    }
 }
 kotlin { jvmToolchain(17) }
 dependencies {
