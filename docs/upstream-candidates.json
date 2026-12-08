@@ -1,0 +1,49 @@
+{
+  "schema": "droidbridge-upstream-candidates/1",
+  "status": "candidate-pins-not-integrated",
+  "components": [
+    {
+      "fork": "https://github.com/juhjuhx/owly",
+      "upstream": "https://github.com/t4t5/owly",
+      "candidate_commit": "9d4b0fe23ba0625922eb500115093a0d738da749",
+      "license_summary": "MIT",
+      "purpose": "Linux AWDL and AirDrop sans-I/O candidate"
+    },
+    {
+      "fork": "https://github.com/juhjuhx/nekodrop",
+      "upstream": "https://github.com/zheznanohana/nekodrop",
+      "candidate_commit": "aa1ecd38ed6e3166731169ec45a7c43fe5484cec",
+      "license_summary": "GPL-2.0 / mixed",
+      "purpose": "Windows radio and external protocol backend candidate"
+    },
+    {
+      "fork": "https://github.com/juhjuhx/winawdl",
+      "upstream": "https://github.com/raph559/winawdl",
+      "candidate_commit": "0db7031589dc2bca03c0893db341176376962047",
+      "license_summary": "MIT / GPL components",
+      "purpose": "Windows radio and reusable components; per-file review"
+    },
+    {
+      "fork": "https://github.com/juhjuhx/luobodrop",
+      "upstream": "https://github.com/luobo1229/luobodrop",
+      "candidate_commit": "2a2a50f04b159f8187f8de140bac213648199439",
+      "license_summary": "GPL-3.0-or-later / mixed",
+      "purpose": "Experimental MediaTek backend"
+    },
+    {
+      "fork": "https://github.com/juhjuhx/AirDrop-for-Everything",
+      "upstream": "https://github.com/BenItBuhner/AirDrop-for-Everything",
+      "candidate_commit": "34bdc8dfdd9c3eebd5b5bd8588b2fad2243a8e9c",
+      "license_summary": "MIT",
+      "purpose": "Rust AirDrop protocol and codecs candidate"
+    },
+    {
+      "fork": "https://github.com/juhjuhx/PairDrop",
+      "upstream": "https://github.com/schlagmichdoch/PairDrop",
+      "candidate_commit": "7874a7a7fea0bcd951114a9ac02ce52899113e31",
+      "license_summary": "GPL-3.0",
+      "purpose": "Guest browser reference"
+    }
+  ],
+  "owly_previous_pin": "658980a647696bdc45ac92e106f83fd9234517fe"
+}
