@@ -167,7 +167,8 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal --target aarch64-linux-android
           cargo install cargo-ndk --version 4.1.2 --locked
           export ANDROID_HOME="${ANDROID_HOME:?}"
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/delivery"
           sh scripts/fetch-upstream.sh
