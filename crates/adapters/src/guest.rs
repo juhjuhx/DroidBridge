@@ -14,12 +14,13 @@ use futures::TryStreamExt;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{OpenOptions, TryLockError};
+use std::io::SeekFrom;
 use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
 use tokio::time::Instant;
 use tokio_util::io::{ReaderStream, StreamReader};
@@ -75,7 +76,7 @@ struct TusUpload {
     name: String,
     length: u64,
     offset: u64,
-    part: PathBuf,
+    file: Option<tokio::fs::File>,
     hasher: Sha256,
 }
 
@@ -86,7 +87,6 @@ struct TusEntry {
     upload: Arc<tokio::sync::Mutex<TusUpload>>,
     part: PathBuf,
     expires_at: Instant,
-    _part_owner: File,
     /// Shared storage budget reservation; released on completion/delete/expiry.
     _reservation: Option<bridge_core::Reservation>,
 }
@@ -171,6 +171,8 @@ pub struct GuestServer {
     pub advertised_ip: std::net::IpAddr,
     stop_tx: Option<oneshot::Sender<()>>,
     worker: Option<tokio::task::JoinHandle<()>>,
+    #[cfg(test)]
+    test_state: std::sync::Weak<GuestState>,
 }
 
 impl GuestServer {
@@ -242,6 +244,8 @@ impl GuestServer {
         let port = listener.local_addr()?.port();
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
         let ttl = config.ttl;
+        #[cfg(test)]
+        let test_state = Arc::downgrade(&state);
         let worker = tokio::spawn(async move {
             use axum::serve::Listener;
             use hyper_util::{rt::{TokioExecutor, TokioIo}, server::conn::auto::Builder,
@@ -287,6 +291,8 @@ impl GuestServer {
             advertised_ip,
             stop_tx: Some(stop_tx),
             worker: Some(worker),
+            #[cfg(test)]
+            test_state,
         })
     }
 
@@ -821,12 +827,11 @@ fn tus_new_upload(
                 name: name.to_string(),
                 length,
                 offset: 0,
-                part: part.clone(),
+                file: Some(tokio::fs::File::from_std(part_owner)),
                 hasher: Sha256::new(),
             })),
             part,
             expires_at,
-            _part_owner: part_owner,
             _reservation: reservation,
         },
     );
@@ -1025,25 +1030,27 @@ async fn tus_patch(
         return tus_response(StatusCode::CONFLICT, "offset mismatch");
     }
 
-    let mut file = match tokio::fs::OpenOptions::new()
-        .append(true)
-        .open(&upload.part)
-        .await
-    {
-        Ok(file) => file,
-        Err(_) => return tus_response(StatusCode::INTERNAL_SERVER_ERROR, "cannot open part file"),
-    };
+    let offset = upload.offset;
+    let remaining = upload.length - offset;
+    let cancel = upload.cancel.clone();
+    // Stage the hash until the PATCH commits, and use the locked handle for I/O
+    // because Windows disallows writes through a separate handle.
+    let mut staged_hasher = upload.hasher.clone();
+    let file = upload.file.as_mut().expect("indexed upload owns its staging file");
     let actual = match file.metadata().await {
         Ok(metadata) => metadata.len(),
         Err(error) => return tus_response(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     };
-    if actual < upload.offset {
+    if actual < offset {
         return tus_response(StatusCode::INTERNAL_SERVER_ERROR, "part file shorter than committed offset");
     }
-    if actual > upload.offset {
-        if let Err(error) = file.set_len(upload.offset).await {
+    if actual > offset {
+        if let Err(error) = file.set_len(offset).await {
             return tus_response(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
+    }
+    if let Err(error) = file.seek(SeekFrom::Start(offset)).await {
+        return tus_response(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
     let mapped = body
         .into_data_stream()
@@ -1051,14 +1058,10 @@ async fn tus_patch(
     let mut reader = StreamReader::new(mapped);
     let mut buffer = vec![0u8; 64 * 1024];
     let mut received = 0u64;
-    let remaining = upload.length - upload.offset;
-    // Stage the hasher locally: a failed PATCH must leave disk, offset and
-    // hash state consistent, with no rejected bytes folded into the digest.
-    let mut staged_hasher = upload.hasher.clone();
     let failure = loop {
         let read = tokio::select! {
             biased;
-            _ = upload.cancel.cancelled() => return tus_response(StatusCode::GONE, "upload terminated"),
+            _ = cancel.cancelled() => return tus_response(StatusCode::GONE, "upload terminated"),
             result = reader.read(&mut buffer) => result,
         };
         let n = match read {
@@ -1081,16 +1084,15 @@ async fn tus_patch(
         received += n as u64;
     };
     if let Some((status, message)) = failure {
-        let _ = file.set_len(upload.offset).await;
+        let _ = file.set_len(offset).await;
         let _ = file.flush().await;
         return (status, message).into_response();
     }
     if file.flush().await.is_err() {
-        let _ = file.set_len(upload.offset).await;
+        let _ = file.set_len(offset).await;
         return tus_response(StatusCode::INTERNAL_SERVER_ERROR, "cannot flush part file");
     }
-    drop(file);
-    let new_offset = upload.offset + received;
+    let new_offset = offset + received;
     let completed = new_offset == upload.length;
 
     let mut response = StatusCode::NO_CONTENT.into_response();
@@ -1110,9 +1112,10 @@ async fn tus_patch(
         return tus_response(StatusCode::GONE, "upload expired or terminated");
     }
     if completed {
-        if let Err(error) = Spool::new(state.upload_dir.clone()).publish(&upload.part, &upload.name) {
+        if let Err(error) = Spool::new(state.upload_dir.clone()).publish(&entry.part, &upload.name) {
             return tus_response(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
+        drop(upload.file.take());
         let sha256 = hex::encode(staged_hasher.finalize());
         entries.remove(&id);
         response.headers_mut().insert(
@@ -1736,10 +1739,14 @@ mod tests {
         // A PATCH worker can be dropped after a disk write but before committing
         // its offset. Replay exactly that on-disk state before retrying.
         let id = location.rsplit('/').next().unwrap();
-        let mut part = std::fs::OpenOptions::new().append(true)
-            .open(uploads.join(TUS_PART_DIR).join(format!("{id}.part"))).unwrap();
-        std::io::Write::write_all(&mut part, b"interrupted").unwrap();
-        drop(part);
+        let state = server.test_state.upgrade().unwrap();
+        let upload = tus_lookup(&state, id).unwrap();
+        let mut upload = upload.lock().await;
+        let part = upload.file.as_mut().unwrap();
+        part.seek(SeekFrom::End(0)).await.unwrap();
+        part.write_all(b"interrupted").await.unwrap();
+        part.flush().await.unwrap();
+        drop(upload);
 
         let last = client
             .patch(&url)
@@ -1770,12 +1777,14 @@ mod tests {
         std::fs::write(&abandoned, b"abandoned").unwrap();
         std::fs::write(&live, b"live").unwrap();
         std::fs::write(&user_file, b"notes").unwrap();
-        let owner = OpenOptions::new().read(true).write(true).open(&live).unwrap();
+        let mut owner = OpenOptions::new().read(true).write(true).open(&live).unwrap();
         owner.try_lock().unwrap();
 
         reclaim_tus_parts(root.path()).unwrap();
         assert!(!abandoned.exists());
-        assert_eq!(std::fs::read(&live).unwrap(), b"live");
+        let mut live_bytes = Vec::new();
+        std::io::Read::read_to_end(&mut owner, &mut live_bytes).unwrap();
+        assert_eq!(live_bytes, b"live");
         assert_eq!(std::fs::read(&user_file).unwrap(), b"notes");
         drop(owner);
         reclaim_tus_parts(root.path()).unwrap();

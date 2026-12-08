@@ -55,8 +55,10 @@ def exercise_guest(opener, address, headers, root, previous_path):
     assert (inbox / target).read_bytes() == payload
     unfinished = create("未完成.bin")
     assert append(unfinished, payload[:127]) is None
+    with opener.open(Request(base + unfinished, headers=tus, method="HEAD"), timeout=3) as response:
+        assert response.headers["Upload-Offset"] == "127"
     parts = guest_parts(inbox)
-    assert len(parts) == 1 and parts[0].read_bytes() == payload[:127]
+    assert len(parts) == 1 and parts[0].stat().st_size == 127
     return unfinished
 
 
@@ -110,7 +112,8 @@ def exercise(binary, profile, guest_restart=False, guest_crash=False):
                 if guest_crash and attempt == 0:
                     proc.kill()
                     assert proc.wait(timeout=10) != 0
-                    assert len(guest_parts(root / "received")) == 1
+                    parts = guest_parts(root / "received")
+                    assert len(parts) == 1 and parts[0].read_bytes() == bytes(range(127))
                     print("Guest crash: killed daemon with completed file and 127 pending bytes", flush=True)
                     previous_token = token
                     continue

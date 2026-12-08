@@ -141,6 +141,8 @@ jobs:
           assert package.count(daemon) == 1
           PY
           python scripts/test-desktop-runtime.py "$daemon" --guest-restart | tee "$out/RUNTIME_SMOKE.txt"
+          cargo test --locked --release -p bridge-adapters --target x86_64-pc-windows-msvc \
+            guest::tests:: | tee "$out/GUEST_TESTS.txt"
           cp platform/windows/standalone/*.ps1 "$out/"
           python scripts/ci-receipt.py "$out" x86_64-pc-windows-msvc unsigned \
             'PE32+ GUI launcher and byte-identical embedded daemon; daemon startup, Guest persistence and shutdown' DropBridge.exe
