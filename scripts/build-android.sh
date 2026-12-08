@@ -41,6 +41,12 @@ build_apk() {
     "-Djava.io.tmpdir=$TMPDIR" --project-cache-dir "$DROPBRIDGE_GRADLE_PROJECT_CACHE" \
     "-Pkotlin.project.persistent.dir=$DROPBRIDGE_GRADLE_PROJECT_CACHE/kotlin" "$@"
   test -f "$APK"
+  if [ -n "${DROPBRIDGE_QA_KEYSTORE:-}" ]; then
+    : "${DROPBRIDGE_QA_SIGNER_SHA256:?set the approved QA certificate SHA256}"
+    actual=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" \
+      | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+    [ "$actual" = "$DROPBRIDGE_QA_SIGNER_SHA256" ] || { echo 'Android QA signer mismatch' >&2; exit 1; }
+  fi
   cp "$APK" "$OUT/$name"
 }
 if [ "$MODE" = upgrade-pair ]; then

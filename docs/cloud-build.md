@@ -39,6 +39,6 @@ Each successful package action publishes `ARTIFACT_PROVENANCE.json`, `SHA256SUMS
 
 `sh scripts/build-ios.sh both app` 在 Xcode runner 產出裝置 App ZIP、Simulator App ZIP、XCFramework 與 `DropBridge-iphoneos-unsigned.ipa`。IPA 的 `Payload/DropBridge.app` 與同一批裝置 App ZIP 使用同一份執行檔及 Info.plist。此封裝供合法簽章作業使用，尚無可安裝到 iPhone 的簽章或 provisioning profile。
 
-Development Signed IPA 由 Xcode archive 使用受授權團隊及開發憑證匯出，註冊裝置及 Developer Mode 依 Apple 流程設定。Distribution Signed IPA 依受授權的 TestFlight、App Store 或註冊裝置散布方式，由 Xcode archive 選用對應 distribution provisioning 匯出。兩者應各自保留簽章、隔離受保護的 GitHub Secrets，以及匯出日誌。現行預覽建置提供未簽章產物與 Simulator 產物。[Xcode 裝置散布](https://developer.apple.com/documentation/xcode/distributing-your-app-to-registered-devices) · [Xcode 選擇散布方式](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
+Development Signed IPA 由 Xcode archive 使用受授權團隊及開發憑證匯出，註冊裝置及 Developer Mode 依 Apple 流程設定。Distribution Signed IPA 依受授權的 TestFlight、App Store 或註冊裝置散布方式，由 Xcode archive 選用對應 distribution provisioning 匯出。兩者應各自保留簽章、隔離受保護的 GitHub Secrets，以及匯出日誌。現行預覽建置提供未簽章產物與 Simulator 產物。[Xcode 裝置散布](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices) · [Xcode 選擇散布方式](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
 
 平台驗收可透過 workflow dispatch 選擇 Android 專項。iOS 專項使用 `ios.yml`。共用 Rust 協議變動及 release candidate 依影響範圍執行全平台矩陣。單平台回執各自記錄其建置提交。

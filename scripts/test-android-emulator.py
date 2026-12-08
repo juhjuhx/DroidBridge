@@ -119,9 +119,9 @@ def exercise_guest(management, headers):
     with forward(f"tcp:{invitation.port}") as guest:
         def create(name):
             metadata = "filename " + base64.b64encode(name.encode()).decode()
-            status, result, _ = request(guest + invitation.path, method="POST", data=b"",
+            status, result, body = request(guest + invitation.path, method="POST", data=b"",
                                         headers={**TUS, "Upload-Length": str(len(PAYLOAD)), "Upload-Metadata": metadata})
-            assert status == 201
+            assert status == 201, f"Guest creation HTTP {status}: {body.decode(errors='replace')[:128]}"
             return guest + result["Location"]
 
         def patch(address, contents):
@@ -182,6 +182,8 @@ def main():
     with launch() as (management, headers):
         exercise_guest(management, headers)
         shell("input", "keyevent", "KEYCODE_HOME")
+        assert request(management + "/api/ready", headers=headers)[0] == 200
+        assert "Status: ok" in shell("am", "start", "-W", "-n", ACTIVITY)
         assert request(management + "/api/ready", headers=headers)[0] == 200
     print(f"JNI and WebView on API {android} {abi}; background runtime, Guest {DIGEST} and cancellation passed", flush=True)
     assert b"Success" in adb("install", "-r", str(args.output / "DropBridge-x64-debug.apk"), timeout=90)

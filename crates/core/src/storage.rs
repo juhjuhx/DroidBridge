@@ -4,10 +4,35 @@
 
 use crate::error::BridgeError;
 use std::collections::HashMap;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 use uuid::Uuid;
+
+/// Hold a nonblocking exclusive lock for the lifetime of an owned file handle.
+#[cfg(not(target_os = "android"))]
+pub fn try_lock_file(file: &File) -> Result<(), TryLockError> {
+    file.try_lock()
+}
+
+#[cfg(target_os = "android")]
+pub fn try_lock_file(file: &File) -> Result<(), TryLockError> {
+    use std::{io, os::fd::AsRawFd};
+
+    // Rust 1.97.1 has no Android implementation of File::try_lock. These
+    // files are in private app storage, with the kernel holding the lock.
+    // SAFETY: the borrow keeps the descriptor open throughout flock.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if error.kind() == io::ErrorKind::WouldBlock {
+        Err(TryLockError::WouldBlock)
+    } else {
+        Err(TryLockError::Error(error))
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct StorageLimits {

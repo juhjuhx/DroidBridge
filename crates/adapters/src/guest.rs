@@ -9,6 +9,7 @@ use axum::routing::{get, head, post};
 use axum::Json;
 use axum::Router;
 use base64::Engine;
+use bridge_core::storage::try_lock_file;
 use bridge_core::{BridgeError, ReceiveOptions, Spool};
 use futures::TryStreamExt;
 use serde::Deserialize;
@@ -116,7 +117,7 @@ fn reclaim_tus_parts(root: &FsPath) -> std::io::Result<()> {
         let result = (|| -> std::io::Result<()> {
             if !entry.file_type()?.is_file() { return Ok(()) }
             let owner = OpenOptions::new().read(true).write(true).open(entry.path())?;
-            match owner.try_lock() {
+            match try_lock_file(&owner) {
                 Ok(()) => std::fs::remove_file(entry.path()),
                 Err(TryLockError::WouldBlock) => Ok(()),
                 Err(TryLockError::Error(error)) => Err(error),
@@ -805,7 +806,7 @@ fn tus_new_upload(
     // Take the lock before publishing the name that the orphan scanner visits.
     let temp = tempfile::NamedTempFile::new_in(&parts)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    temp.as_file().try_lock().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    try_lock_file(temp.as_file()).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let part_owner = temp.persist_noclobber(&part)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let expires_at = tus_expiry(state);
@@ -1778,7 +1779,7 @@ mod tests {
         std::fs::write(&live, b"live").unwrap();
         std::fs::write(&user_file, b"notes").unwrap();
         let mut owner = OpenOptions::new().read(true).write(true).open(&live).unwrap();
-        owner.try_lock().unwrap();
+        try_lock_file(&owner).unwrap();
 
         reclaim_tus_parts(root.path()).unwrap();
         assert!(!abandoned.exists());

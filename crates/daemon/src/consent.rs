@@ -149,7 +149,7 @@ pub(crate) fn append(path: &std::path::Path, row: &PendingConsent) -> io::Result
         .create(true)
         .truncate(false)
         .open(path.with_extension("lock"))?;
-    lock.try_lock().map_err(io::Error::from)?;
+    bridge_core::storage::try_lock_file(&lock).map_err(io::Error::from)?;
     let mut journal = OpenOptions::new()
         .create(true)
         .read(true)

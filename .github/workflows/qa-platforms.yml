@@ -6,7 +6,7 @@ on:
       platform:
         description: Hosted QA scope
         type: choice
-        options: [all, android]
+        options: [all, android, android-emulator]
         default: all
   push:
     branches: ['cloud-qa/**']
@@ -163,6 +163,7 @@ jobs:
           retention-days: 14
 
   android:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android-emulator'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
