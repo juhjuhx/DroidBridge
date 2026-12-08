@@ -48,9 +48,10 @@
     </div>
     <div class="card">
       <h2>佇列與進度</h2>
-      <div id="transfers"></div>
+      <div id="transfers" aria-busy="true"><p class="hint">正在讀取傳輸工作…</p></div>
       <h3>等待同意</h3>
-      <div id="consent-feedback" role="status"></div><div id="consents"></div>
+      <div id="consent-feedback" role="status"></div>
+      <div id="consents" aria-busy="true"><p class="hint">正在讀取待同意的請求…</p></div>
     </div>
   </div>
 </section>
@@ -107,7 +108,7 @@
 </section>
 
 <section id="tab-history" class="tab-panel hidden" role="tabpanel" aria-labelledby="nav-history" tabindex="0">
-  <div class="card"><h2>傳輸記錄</h2><div id="history"></div></div>
+  <div class="card"><h2>傳輸記錄</h2><div id="history" aria-busy="true"><p class="hint">正在讀取傳輸記錄…</p></div></div>
 </section>
 
 <section id="tab-settings" class="tab-panel hidden" role="tabpanel" aria-labelledby="nav-settings" tabindex="0">

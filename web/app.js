@@ -7,6 +7,8 @@ const I18N = {
     send: '發送', devices: '附近裝置', guest: 'Guest', settings: '設定', history: '記錄', transfer: '傳輸',
     waiting: '等待遠端接收同意', noPeer: '請先探索或加入目標', choosePeer: '請選擇目標', rescan: '重新探索', stop: '停止分享',
     peersEmpty: '目前沒有已探索的裝置。', peersUnavailable: '暫時無法載入附近裝置。',
+    transfersEmpty: '目前沒有傳輸工作。', consentsEmpty: '目前沒有待同意的請求。', historyEmpty: '目前沒有傳輸記錄。',
+    listUnavailable: '暫時無法讀取資料。連線恢復後將重新同步。', transferProgress: '傳輸進度',
     snapshotTimeout: '讀取逾時，等待重新同步。',
     scanning: '正在重新探索…', scanDone: 'LocalSend 公告流程已完成，裝置清單會隨探索更新。',
     scanUnavailable: '這次未完成 LocalSend 公告。可以手動加入目標。', scanFailed: '探索請求失敗。',
@@ -20,6 +22,8 @@ const I18N = {
     send: 'Send', devices: 'Nearby devices', guest: 'Guest', settings: 'Settings', history: 'History', transfer: 'Transfer',
     waiting: 'Waiting for remote consent', noPeer: 'Discover or add a target first', choosePeer: 'Select a target', rescan: 'Rescan', stop: 'Stop sharing',
     peersEmpty: 'No devices discovered yet.', peersUnavailable: 'Nearby devices could not be loaded.',
+    transfersEmpty: 'There are no transfers.', consentsEmpty: 'No requests are waiting for consent.', historyEmpty: 'There is no transfer history.',
+    listUnavailable: 'Could not load this list. It will update after reconnection.', transferProgress: 'Transfer progress',
     snapshotTimeout: 'Reading current state timed out. Waiting to synchronize.',
     scanning: 'Discovering devices…', scanDone: 'The LocalSend announcement cycle finished. Discovered devices will appear here.',
     scanUnavailable: 'The LocalSend announcement did not complete. You can add a target manually.', scanFailed: 'Discovery request failed.',
@@ -43,6 +47,12 @@ function node(tag, text, className) {
   if (text !== undefined && text !== null) n.textContent = String(text);
   if (className) n.className = className;
   return n;
+}
+
+function renderSnapshot(id, rows, emptyMessage) {
+  const container = el(id);
+  container.replaceChildren(...(rows.length ? rows : [node('p', t(emptyMessage), 'hint')]));
+  container.removeAttribute('aria-busy');
 }
 
 function endpointLabel(p) { return `${p.key.protocol} · ${p.key.service_instance} · ${p.key.address}:${p.key.port}`; }
@@ -160,15 +170,13 @@ async function refresh() {
     prompt.disabled = true;
     select.replaceChildren(prompt, ...readyPeers.map(p => new Option(endpointLabel(p), JSON.stringify(p.key))));
     select.value = readyPeers.some(p => JSON.stringify(p.key) === current) ? current : '';
-    const peerList = el('peers');
     const cards = peers.map(p => {
       const card = node('div', null, 'card');
       card.append(node('strong', endpointLabel(p)),
         node('div', `${p.label} · ${p.source} · ${p.transport} · ${p.auth}`));
       return card;
     });
-    peerList.replaceChildren(...(cards.length ? cards : [node('p', t('peersEmpty'), 'hint')]));
-    peerList.removeAttribute('aria-busy');
+    renderSnapshot('peers', cards, 'peersEmpty');
 
     el('qs-status').replaceChildren(
       node('div', qsData.available === false ? t('qsOff')
@@ -176,7 +184,7 @@ async function refresh() {
     );
 
     if (consentData.historyError) el('consent-feedback').textContent = '同意紀錄錯誤：' + consentData.historyError;
-    el('consents').replaceChildren(...(consentData.pending || []).map(offer => {
+    renderSnapshot('consents', (consentData.pending || []).map(offer => {
       const card = node('div', null, 'card');
       card.append(node('strong', offer.sender), node('div', offer.files.join(', ')),
         node('div', `${offer.total_bytes} B · expires ${offer.expires_at}`, 'hint'));
@@ -197,11 +205,12 @@ async function refresh() {
       no.onclick = () => decide(false);
       card.append(yes, no);
       return card;
-    }));
+    }), 'consentsEmpty');
 
-    el('transfers').replaceChildren(...(transferData.transfers || []).map(tr => {
+    renderSnapshot('transfers', (transferData.transfers || []).map(tr => {
       const card = node('div', null, 'card row');
       const progress = document.createElement('progress');
+      progress.setAttribute('aria-label', t('transferProgress'));
       const knownSize = tr.size > 0 || tr.state === 'completed';
       if (knownSize) {
         progress.max = tr.size || 1;
@@ -234,18 +243,18 @@ async function refresh() {
         card.append(cancel, feedback);
       }
       return card;
-    }));
+    }), 'transfersEmpty');
 
-    el('history').replaceChildren(...(jobData.jobs || []).map(j =>
+    renderSnapshot('history', [...(jobData.jobs || []).map(j =>
       node('div', `${j.offer.file_name} · ${j.status} · ${j.offer.intended_destination}`, 'row')),
       ...(consentData.history || []).map(h =>
-        node('div', `incoming ${h.sender} · ${h.files.join(', ')} · ${h.decision}`, 'row')));
+        node('div', `incoming ${h.sender} · ${h.files.join(', ')} · ${h.decision}`, 'row'))], 'historyEmpty');
   } catch (error) {
     el('connection').textContent = controller.signal.aborted ? t('snapshotTimeout') : `error: ${error.message}`;
-    const peerList = el('peers');
-    if (peerList.hasAttribute('aria-busy')) {
-      peerList.replaceChildren(node('p', t('peersUnavailable'), 'hint'));
-      peerList.removeAttribute('aria-busy');
+    for (const id of ['peers', 'transfers', 'consents', 'history']) {
+      if (el(id).hasAttribute('aria-busy')) {
+        renderSnapshot(id, [], id === 'peers' ? 'peersUnavailable' : 'listUnavailable');
+      }
     }
   } finally {
     clearTimeout(deadline);

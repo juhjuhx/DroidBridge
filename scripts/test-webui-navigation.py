@@ -40,6 +40,9 @@ def verify(page, address, width, screenshots):
     page.goto(address, wait_until="domcontentloaded")
     expect(page.locator("#connection")).to_have_text("connected")
     expect(page.locator("#peers")).not_to_have_attribute("aria-busy", "true")
+    for selector, text in [("#transfers", "目前沒有傳輸工作。"), ("#consents", "目前沒有待同意的請求。"),
+                           ("#history", "目前沒有傳輸記錄。")]:
+        expect(page.locator(selector)).to_have_text(text)
 
     tabs = page.get_by_role("tab")
     expect(tabs).to_have_count(5)
@@ -70,6 +73,11 @@ def verify(page, address, width, screenshots):
     if screenshots:
         screenshots.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=screenshots / f"webui-{width}.png", full_page=True)
+    if width == 320:
+        page.evaluate("location.hash = ''")
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#transfers")).to_contain_text("暫時無法讀取資料")
+        expect(page.locator("#consents")).to_contain_text("暫時無法讀取資料")
     print(f"{width}px: {rows} tab rows, 44px touch targets, keyboard focus and live API passed")
 
 
