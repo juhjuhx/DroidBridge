@@ -25,19 +25,26 @@ DroidBridge (previously developed as DropBridge) is a cross-platform file transf
 
 The forks are independent upstream sources, not already integrated product features. See [upstream candidate pins](docs/upstream-candidates.json) and [integration and build plan](docs/cloud-build.md). Third-party licenses remain applicable; the root MIT license does not relicense upstream code.
 
-## Builds and testing
+## 雲端 QA 與下載
 
-[GitHub Actions](../../actions) builds the product on hosted runners. Open a completed run to download its artifacts, checksums and provenance. Published preview downloads, when available, are listed under [Releases](../../releases).
+由 GitHub-hosted runners 驗證 6/6 個建置目標。
+共同來源為 [建置提交 `087040bb40a8`](https://github.com/juhjuhx/DroidBridge/commit/087040bb40a8b536a90782d17759e640f7d5a33a)。
 
-| Target | Workflow checks |
-|---|---|
-| iOS | Device and Simulator builds, XCFramework, Simulator install, launch, embedded runtime and screenshot. Device signing requires provisioning. |
-| Windows x64 | Single-executable packaging and a smoke test of the included daemon. QA executable is unsigned. |
-| macOS Universal | ARM64 and x86_64 slices, ad-hoc signature and a native startup/shutdown test on Apple Silicon. |
-| Linux x64 and ARM64 | Native runnable package and Guest transfer smoke test on each architecture. |
-| Android ARM64 | Debug APK, packaged AArch64 JNI and v2 signature using the CI debug certificate. |
+[QA Preview 與 SHA256SUMS](https://github.com/juhjuhx/DroidBridge/releases/tag/v0.1.0-qa.087040b) · [平台 QA](https://github.com/juhjuhx/DroidBridge/actions/runs/47971134066) · [iOS QA](https://github.com/juhjuhx/DroidBridge/actions/runs/47971134022)
 
-Run results govern download availability. See the [cloud build guide](docs/cloud-build.md) for toolchain, signing and device-test limits.
+| 目標 | 實際驗證與簽章 | Actions 產物 |
+|---|---|---|
+| iOS | 裝置與 ARM64 Simulator App、XCFramework。Simulator 已安裝、啟動、驗證內嵌 Rust 服務並截圖。真機 App 沒有裝置安裝簽章。 | [下載](https://github.com/juhjuhx/DroidBridge/actions/runs/47971134022/artifacts/16128748397) |
+| Windows x64 | 未簽章單檔 EXE。核對內含 daemon 並驗證啟停與 Guest 落盤。23 項 Guest 測試通過。 | [下載](https://github.com/juhjuhx/DroidBridge/actions/runs/47971134066/artifacts/16127663680) |
+| macOS Universal | ARM64 與 Intel 切片，ad-hoc 簽章。Apple Silicon daemon 啟停和 Guest 落盤通過。 | [下載](https://github.com/juhjuhx/DroidBridge/actions/runs/47971134066/artifacts/16128344191) |
+| Linux x64 | 未簽章 tar.gz。原生 daemon 啟停和 Guest 落盤通過。 | [下載](https://github.com/juhjuhx/DroidBridge/actions/runs/47971134066/artifacts/16128780603) |
+| Linux ARM64 | 未簽章 tar.gz。原生 daemon 啟停和 Guest 落盤通過。 | [下載](https://github.com/juhjuhx/DroidBridge/actions/runs/47971134066/artifacts/16128896071) |
+| Android ARM64 | Debug APK、AArch64 JNI、APK v2 簽章。實際裝置執行另驗。 | [下載](https://github.com/juhjuhx/DroidBridge/actions/runs/47971134066/artifacts/16128047204) |
+
+Windows 桌面互動、Intel Mac 實機、Android 與 iPhone 真機及原始跨設備互通矩陣各有獨立驗收。
+建置條件與授權邊界見 [雲端建置指引](docs/cloud-build.md)。
+
+進度追蹤 [Issue #1](https://github.com/juhjuhx/DroidBridge/issues/1)。
 
 ## 繁體中文
 

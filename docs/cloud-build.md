@@ -8,6 +8,17 @@ Import the current DroidBridge / DropBridge product tree, not an earlier archive
 
 Maintain the six forks as separate upstreams with immutable candidate pins. Reuse MIT protocol components after per-file and dependency review. Keep GPL radio/helper candidates separate pending distribution review; process separation alone does not waive GPL obligations. Do not combine incompatible license code or replace the existing Rust core with a fork. Preserve the original product's consent, integrity, cancellation and native resource ownership.
 
+| 候選 | 本次雲端 QA 與產品邊界 |
+|---|---|
+| `owly` | Linux 帶入既有 Radio1 唯讀 Probe。AirDrop sans-I/O 候選維持獨立鎖定，待完成依賴與原生收發驗收。 |
+| `nekodrop` | Windows Radio IPC 的候選。QA 使用現有 Win32／WinRT 路徑，獨立保留上游 GPL 授權。 |
+| `winawdl` | Windows radio 元件候選。根目錄 MIT 授權與個別元件授權須分開確認。 |
+| `luobodrop` | MT7922 實驗候選。正式後端需個別驅動與硬體驗收。 |
+| `AirDrop-for-Everything` | MIT AirDrop 協議與 codec 參考。保留既有 Rust core 與接收權限契約。 |
+| `PairDrop` | GPL 瀏覽器路徑參考。QA 使用 DropBridge 本身的 Guest 與 tus 實作。 |
+
+候選來源與完整 Git 提交見 [upstream-candidates.json](upstream-candidates.json)。
+
 ## CI priorities
 
 1. iOS on a standard hosted macOS runner: inspect actual build scripts; use official SDKs, Rust static library, XCFramework, XcodeGen and Xcode. Build an iPhoneOS app and a Simulator app independently or together as supported. Boot an available iPhone simulator, install the produced app, launch it, confirm the process remains alive and record logs. Upload both archives, XCFramework, source/commit identifiers and SHA256. Label the device build unsigned. Only build a signed IPA when authorized signing credentials and provisioning are available.
