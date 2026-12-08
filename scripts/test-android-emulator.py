@@ -99,13 +99,17 @@ def ui():
 
 
 def visible(label, predicate):
-    return until(label, lambda: next((node for node in ui() if predicate(node.attrib)), None))
+    return until(label, lambda: next((node.attrib for node in ui() if predicate(node.attrib)), None))
+
+
+def tap(label, predicate):
+    attributes = visible(label, predicate)
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", attributes["bounds"]))
+    shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
 def tap_text(text):
-    node = visible(text, lambda attr: attr.get("text") == text)
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.attrib["bounds"]))
-    shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    tap(text, lambda attr: attr.get("text") == text)
 
 
 def read_received(name):
@@ -156,12 +160,16 @@ def exercise_system_ui(out):
     tap_text(FIXTURE)
     tap_text("選擇目的地")
     visible("Android SAF export picker", picker)
+    tap("DocumentsUI roots", lambda attr: picker(attr) and attr.get("content-desc") == "Show roots")
+    tap("Downloads root", lambda attr: picker(attr) and attr.get("text") == "Downloads")
     tap_text("Save")
+
     def exported():
         result = subprocess.run([ADB, "exec-out", "cat", f"/sdcard/Download/{FIXTURE}"],
                                 capture_output=True, timeout=5)
         return result.returncode == 0 and result.stdout == PAYLOAD
     until("exported bytes in Downloads", exported)
+    assert read_received(FIXTURE) == PAYLOAD
     print("SAF picker and cancel, FileProvider through native Sharesheet, SAF export exact bytes", flush=True)
 
 
@@ -191,12 +199,12 @@ def main():
     try:
         with launch() as (_, _):
             assert read_received(FIXTURE) == PAYLOAD
+            print("Same-signer version 1 → 2 upgraded in place and retained the received file", flush=True)
             exercise_system_ui(args.output)
             (args.output / "ANDROID_SIMULATOR.png").write_bytes(adb("exec-out", "screencap", "-p"))
     except Exception:
         (args.output / "ANDROID_FAILURE.png").write_bytes(adb("exec-out", "screencap", "-p"))
         raise
-    print("Same-signer version 1 → 2 upgraded in place and retained the received file", flush=True)
 
 
 if __name__ == "__main__":
