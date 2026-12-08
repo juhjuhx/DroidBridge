@@ -10,16 +10,16 @@
 <header>
   <h1>DropBridge</h1>
   <span id="connection" class="badge">connecting…</span>
-  <nav aria-label="主選單">
-    <button data-tab="transfer" class="tab active">轉檔</button>
-    <button data-tab="devices" class="tab">附近裝置</button>
-    <button data-tab="guest" class="tab">Guest</button>
-    <button data-tab="history" class="tab">記錄</button>
-    <button data-tab="settings" class="tab">設定</button>
-  </nav>
+  <div class="tabs" role="tablist" aria-label="主選單">
+    <button id="nav-transfer" data-tab="transfer" class="tab" role="tab" aria-controls="tab-transfer" aria-selected="true">傳輸</button>
+    <button id="nav-devices" data-tab="devices" class="tab" role="tab" aria-controls="tab-devices" aria-selected="false" tabindex="-1">附近裝置</button>
+    <button id="nav-guest" data-tab="guest" class="tab" role="tab" aria-controls="tab-guest" aria-selected="false" tabindex="-1">Guest</button>
+    <button id="nav-history" data-tab="history" class="tab" role="tab" aria-controls="tab-history" aria-selected="false" tabindex="-1">記錄</button>
+    <button id="nav-settings" data-tab="settings" class="tab" role="tab" aria-controls="tab-settings" aria-selected="false" tabindex="-1">設定</button>
+  </div>
 </header>
 <main>
-<section id="tab-transfer" class="tab-panel">
+<section id="tab-transfer" class="tab-panel" role="tabpanel" aria-labelledby="nav-transfer" tabindex="0">
   <div class="grid-2">
     <div class="card">
       <h2>選擇要傳送的檔案</h2>
@@ -55,7 +55,7 @@
   </div>
 </section>
 
-<section id="tab-devices" class="tab-panel hidden">
+<section id="tab-devices" class="tab-panel hidden" role="tabpanel" aria-labelledby="nav-devices" tabindex="0">
   <div class="card">
     <h2>附近裝置</h2>
     <button id="rescan">重新探索</button>
@@ -82,7 +82,7 @@
   </div>
 </section>
 
-<section id="tab-guest" class="tab-panel hidden">
+<section id="tab-guest" class="tab-panel hidden" role="tabpanel" aria-labelledby="nav-guest" tabindex="0">
   <div class="card">
     <h2>免安裝分享</h2>
     <p class="hint">明文 LAN HTTP，請只用於可信網路；不宣稱端到端加密。</p>
@@ -106,11 +106,11 @@
   </div>
 </section>
 
-<section id="tab-history" class="tab-panel hidden">
+<section id="tab-history" class="tab-panel hidden" role="tabpanel" aria-labelledby="nav-history" tabindex="0">
   <div class="card"><h2>傳輸記錄</h2><div id="history"></div></div>
 </section>
 
-<section id="tab-settings" class="tab-panel hidden">
+<section id="tab-settings" class="tab-panel hidden" role="tabpanel" aria-labelledby="nav-settings" tabindex="0">
   <div class="card">
     <h2>診斷</h2>
     <form id="settings-form">

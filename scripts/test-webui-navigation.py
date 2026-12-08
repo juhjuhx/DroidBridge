@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Check the checkout's WebUI against a previously verified daemon build."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from time import monotonic, sleep
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+}
+
+
+def wait_for_endpoint(descriptor, daemon):
+    deadline = monotonic() + 20
+    while monotonic() < deadline and daemon.poll() is None:
+        if descriptor.exists():
+            return descriptor.read_text().strip()
+        sleep(0.1)
+    raise RuntimeError("daemon management endpoint was not available")
+
+
+def verify(page, address, width, screenshots):
+    def serve_checkout(route):
+        path, content_type = STATIC[urlsplit(route.request.url).path]
+        route.fulfill(path=ROOT / "web" / path, content_type=content_type)
+
+    management = urlsplit(address).netloc
+    for path in STATIC:
+        page.route(f"http://{management}{path}", serve_checkout)
+    page.goto(address, wait_until="domcontentloaded")
+    expect(page.locator("#connection")).to_have_text("connected")
+    expect(page.locator("#peers")).not_to_have_attribute("aria-busy", "true")
+
+    tabs = page.get_by_role("tab")
+    expect(tabs).to_have_count(5)
+    geometry = tabs.evaluate_all("elements => elements.map(e => { const r = e.getBoundingClientRect(); return [r.top, r.height]; })")
+    rows = len({round(top) for top, _ in geometry})
+    assert rows <= (2 if width <= 420 else 1), geometry
+    assert all(height >= 44 for _, height in geometry), geometry
+    assert page.locator("body").evaluate("el => el.scrollWidth <= window.innerWidth")
+
+    transfer = page.get_by_role("tab", name="傳輸")
+    devices = page.get_by_role("tab", name="附近裝置")
+    settings = page.get_by_role("tab", name="設定")
+    transfer.focus()
+    transfer.press("ArrowRight")
+    expect(devices).to_be_focused()
+    expect(devices).to_have_attribute("aria-selected", "true")
+    expect(transfer).to_have_attribute("tabindex", "-1")
+    expect(page.get_by_role("tabpanel", name="附近裝置")).to_be_visible()
+    devices.press("End")
+    expect(settings).to_be_focused()
+    settings.press("Tab")
+    expect(page.get_by_role("tabpanel", name="設定")).to_be_focused()
+    assert page.locator(":root").evaluate("el => el.scrollWidth <= window.innerWidth")
+    settings.focus()
+    settings.press("Home")
+    expect(transfer).to_be_focused()
+    expect(page.get_by_role("tabpanel")).to_have_count(1)
+    if screenshots:
+        screenshots.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=screenshots / f"webui-{width}.png", full_page=True)
+    print(f"{width}px: {rows} tab rows, 44px touch targets, keyboard focus and live API passed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("daemon", type=Path)
+    parser.add_argument("--chromium", type=Path)
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="dropbridge-webui-") as temporary:
+        home = Path(temporary)
+        data = home / "Library/Application Support" if os.uname().sysname == "Darwin" else home
+        descriptor = data / "DropBridge/runtime/management-url.txt"
+        env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home)}
+        with subprocess.Popen([args.daemon.resolve(), "serve", "--port", "0"], env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as daemon:
+            try:
+                address = wait_for_endpoint(descriptor, daemon)
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(executable_path=args.chromium)
+                    for width, height in [(320, 700), (390, 844), (848, 390), (1280, 900)]:
+                        page = browser.new_page(viewport={"width": width, "height": height})
+                        try:
+                            verify(page, address, width, args.screenshots)
+                        finally:
+                            page.close()
+                    browser.close()
+            finally:
+                if daemon.poll() is None:
+                    daemon.terminate()
+                    try:
+                        daemon.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        daemon.kill()
+
+
+if __name__ == "__main__":
+    main()

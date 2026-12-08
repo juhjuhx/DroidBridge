@@ -4,7 +4,7 @@ const headers = { 'X-DropBridge-Token': token, 'Content-Type': 'application/json
 const el = (id) => document.getElementById(id);
 const I18N = {
   'zh-TW': {
-    send: '發送', devices: '附近裝置', guest: 'Guest', settings: '設定', history: '記錄', transfer: '轉檔',
+    send: '發送', devices: '附近裝置', guest: 'Guest', settings: '設定', history: '記錄', transfer: '傳輸',
     waiting: '等待遠端接收同意', noPeer: '請先探索或加入目標', choosePeer: '請選擇目標', rescan: '重新探索', stop: '停止分享',
     peersEmpty: '目前沒有已探索的裝置。', peersUnavailable: '暫時無法載入附近裝置。',
     snapshotTimeout: '讀取逾時，等待重新同步。',
@@ -133,7 +133,6 @@ async function refresh() {
       node('div', `介面：${(status.interfaces || []).map(i => i.join(' ')).join(', ')}`),
       node('div', `接收目錄：${settings.receive_dir} · 接收模式：明確同意`),
       node('div', 'Adapter：' + (status.capabilities || []).filter(c => c.adapter_implemented).map(c => c.protocol).join(', ')),
-      node('div', 'Link：' + JSON.stringify(status.linkCapabilities || {})),
     );
 
     // A source mutation acknowledged during this request supersedes its snapshot.
@@ -307,13 +306,30 @@ async function stageFiles(files) {
   }
 }
 
-document.querySelectorAll('.tab').forEach(tab => {
-  tab.onclick = () => {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-    document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
-    tab.classList.add('active');
-    el(`tab-${tab.dataset.tab}`).classList.remove('hidden');
-  };
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+function activateTab(selected) {
+  for (const tab of tabs) {
+    const active = tab === selected;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    el(tab.getAttribute('aria-controls')).classList.toggle('hidden', !active);
+  }
+}
+tabs.forEach((tab, index) => {
+  tab.addEventListener('click', () => activateTab(tab));
+  tab.addEventListener('keydown', event => {
+    let next;
+    switch (event.key) {
+      case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+      case 'ArrowRight': next = (index + 1) % tabs.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = tabs.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    activateTab(tabs[next]);
+    tabs[next].focus();
+  });
 });
 
 el('send-form').addEventListener('submit', async event => {
