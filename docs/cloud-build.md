@@ -41,4 +41,10 @@ Each successful package action publishes `ARTIFACT_PROVENANCE.json`, `SHA256SUMS
 
 Development Signed IPA 由 Xcode archive 使用受授權團隊及開發憑證匯出，註冊裝置及 Developer Mode 依 Apple 流程設定。Distribution Signed IPA 依受授權的 TestFlight、App Store 或註冊裝置散布方式，由 Xcode archive 選用對應 distribution provisioning 匯出。兩者應各自保留簽章、隔離受保護的 GitHub Secrets，以及匯出日誌。現行預覽建置提供未簽章產物與 Simulator 產物。[Xcode 裝置散布](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices) · [Xcode 選擇散布方式](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
 
-平台驗收可透過 workflow dispatch 選擇 Android 專項。iOS 專項使用 `ios.yml`。共用 Rust 協議變動及 release candidate 依影響範圍執行全平台矩陣。單平台回執各自記錄其建置提交。
+## Android QA 原位升級
+
+所有 APK 保留 `com.dropbridge.app`。QA 版本更新時遞增 `versionCode`。`sh scripts/build-android.sh x86_64 upgrade-pair` 使用同一份 JNI 建置與同一把 CI debug 金鑰，產出 `versionCode` 1 的測試基準和目前 APK。API 35 測試驗證同簽章後安裝基準版、Guest 收件、以 `adb install -r` 升級和比對升級前後的實際檔案。
+
+跨次 Preview 升級需要固定的專用 QA 金鑰。經維護者授權後，受保護的 GitHub Actions 環境可在 runner 暫存目錄提供 keystore 檔案，將其路徑設為 `DROPBRIDGE_QA_KEYSTORE`，並從 Secrets 傳入 `DROPBRIDGE_QA_STORE_PASSWORD`、`DROPBRIDGE_QA_KEY_ALIAS` 和 `DROPBRIDGE_QA_KEY_PASSWORD`。發行允許的憑證指紋設為 `DROPBRIDGE_QA_SIGNER_SHA256`。建置會比對產物。現行公開 Preview 使用各次 runner 產生的 debug 憑證；跨次升級需另驗憑證相符與既有資料保留。
+
+平台驗收可透過 workflow dispatch 選擇 `android` 或 `android-emulator`。iOS 專項使用 `ios.yml`。共用 Rust 協議變動及 release candidate 依影響範圍執行相關的全平台矩陣。單平台回執各自記錄其建置提交。

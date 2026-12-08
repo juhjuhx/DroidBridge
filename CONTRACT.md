@@ -1,6 +1,6 @@
 # DropBridge 現行契約
 
-以下依 workspace manifests 和程式碼核對。裝置與效能驗收以 [互通矩陣](docs/05_QA/interop.csv) 及 [QA 證據](docs/05_QA/evidence/p1/README.md) 為準。
+以下依 workspace manifests 和程式碼核對。實體裝置驗收記於 [R02 互通矩陣](docs/05_QA/interop.csv)，雲端建置與證據範圍見 [雲端建置指引](docs/cloud-build.md) 和各次 Preview 回執。
 
 ## 分層與版本
 
