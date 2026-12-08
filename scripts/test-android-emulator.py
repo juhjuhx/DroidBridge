@@ -162,7 +162,7 @@ def exercise_system_ui(out):
     visible("Android SAF export picker", picker)
     tap("DocumentsUI roots", lambda attr: picker(attr) and attr.get("content-desc") == "Show roots")
     tap("Downloads root", lambda attr: picker(attr) and attr.get("text") == "Downloads")
-    tap_text("Save")
+    tap("DocumentsUI Save", lambda attr: picker(attr) and attr.get("text", "").casefold() == "save")
 
     def exported():
         result = subprocess.run([ADB, "exec-out", "cat", f"/sdcard/Download/{FIXTURE}"],
