@@ -15,3 +15,11 @@ Maintain the six forks as separate upstreams with immutable candidate pins. Reus
 3. Keep hardware-dependent AWDL, Bluetooth, Quick Share, Wi-Fi and physical iOS tests distinct from hosted-runner tests. CI success does not prove physical interoperability.
 
 Use normal GitHub hosted runners and narrow path triggers, with timeouts and cancellation of obsolete runs. No paid runners or public secrets. On source import, repair actual CI failures and verify Actions run IDs, logs and artifacts. No empty app, placeholder library, skipped failure or unrelated upstream demo may count as DroidBridge.
+
+## Rebuild and verify
+
+The public tree retains the LocalSend pin and the checksummed patch set. Run `sh scripts/fetch-upstream.sh` before using Cargo in a fresh checkout. Quick Share is an optional GPL-3.0-only integration and is outside the default QA build. No standalone radio driver or upstream product fork is bundled.
+
+The workflows use Rust 1.97.1 and locked Rust dependencies. Android uses AGP 8.6.1, Gradle 8.9, JDK 17, SDK 35, NDK 28.2.13676358 and cargo-ndk 4.1.2. iOS checks Xcode and the installed SDKs and uses a SHA256-pinned XcodeGen 2.44.1 release. Platform jobs record actual tool and source identities. A repository owner can dispatch either workflow. A source push on `cloud-qa/**` also starts verification.
+
+Each successful package action publishes `ARTIFACT_PROVENANCE.json`, `SHA256SUMS.txt`, signing information and the relevant runtime or static evidence. For two packages to be treated as same-source, compare both commit and source tree hash. Windows smoke runs the actual embedded daemon and does not validate desktop UI interaction. The macOS job exercises Apple Silicon and inspects Intel slices. The Android QA key is runner-generated. An existing installation signed with a different key will need a separate authorized test environment. The iPhoneOS package is unsigned and cannot be installed directly. Physical device and native wireless interoperability remain separate from hosted QA.

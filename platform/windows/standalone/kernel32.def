@@ -1,0 +1,18 @@
+LIBRARY KERNEL32.dll
+EXPORTS
+GetEnvironmentVariableW
+CreateDirectoryW
+CreateMutexW
+GetLastError
+CreateFileW
+ReadFile
+WriteFile
+FlushFileBuffers
+CloseHandle
+DeleteFileW
+MoveFileExW
+WaitForSingleObject
+Sleep
+ExitProcess
+TerminateProcess
+CreateProcessW

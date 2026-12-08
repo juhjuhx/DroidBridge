@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>DropBridge</string>
+	<key>CFBundleExecutable</key>
+	<string>launch</string>
+	<key>CFBundleIconFile</key>
+	<string>DropBridge.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.dropbridge.daemon</string>
+	<key>CFBundleName</key>
+	<string>DropBridge</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>5</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>DropBridge uses the local network to discover nearby devices and transfer files.</string>
+</dict>
+</plist>

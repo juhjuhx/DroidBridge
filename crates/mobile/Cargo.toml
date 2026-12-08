@@ -1,0 +1,21 @@
+[package]
+name = "dropbridge-mobile"
+edition.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[features]
+default = []
+android-jni = ["dep:jni"]
+
+[dependencies]
+bridge-core = { path = "../core" }
+bridge-daemon = { path = "../daemon" }
+tokio.workspace = true
+serde_json.workspace = true
+libc = "0.2"
+rand.workspace = true
+hex.workspace = true
+jni = { version = "0.21", optional = true }

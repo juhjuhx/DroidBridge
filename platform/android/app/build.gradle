@@ -1,0 +1,30 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+if (System.getenv('DROPBRIDGE_ANDROID_BUILD')) {
+    layout.buildDirectory.set(file("${System.getenv('DROPBRIDGE_ANDROID_BUILD')}/app"))
+}
+android {
+    if (System.getenv('DROPBRIDGE_ANDROID_JNI')) {
+        sourceSets.main.jniLibs.setSrcDirs([System.getenv('DROPBRIDGE_ANDROID_JNI')])
+    }
+    namespace 'com.dropbridge.app'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'com.dropbridge.app'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    buildTypes { release { minifyEnabled false } }
+}
+kotlin { jvmToolchain(17) }
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+}

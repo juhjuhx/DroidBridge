@@ -1,0 +1,17 @@
+# Resource guards for constrained build hosts.
+[build]
+jobs = 2
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
+
+# Preview desktop packages also use dev builds. Keep RSA key generation from
+# dominating startup while retaining the upstream algorithm and key size.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
+[profile.dev.package.rsa]
+opt-level = 3

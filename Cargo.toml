@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/platform",
+    "crates/adapters",
+    "crates/daemon",
+    "crates/mobile",
+]
+exclude = [
+    "third_party/kvakk",
+    "third_party/localsend",
+    "third_party/open-quickshare",
+    "third_party/owly",
+    "third_party/multidrop",
+    "third_party/nearby-sharing-android",
+    "third_party/nearby-sharing-linux",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+futures = "0.3"
+bytes = "1"
+sha2 = "0.11"
+rand = "0.10"
+uuid = { version = "1", features = ["v4", "serde"] }
+axum = { version = "0.8", features = ["macros"] }
+tower-http = { version = "0.6", features = ["fs", "trace"] }
+hex = "0.4"
+url = "2"
+tempfile = "3"

@@ -1,0 +1,554 @@
+diff --git a/packages/core/examples/stress_send.rs b/packages/core/examples/stress_send.rs
+index 15d04fb..22cb9b5 100644
+--- a/packages/core/examples/stress_send.rs
++++ b/packages/core/examples/stress_send.rs
+@@ -21,14 +21,20 @@ const FILE_SIZE: usize = 1024 * 1024;
+ async fn main() -> anyhow::Result<()> {
+     let mut args = std::env::args().skip(1);
+     let host = args.next().unwrap_or_else(|| "127.0.0.1".to_string());
+-    let port: u16 = args.next().map(|arg| arg.parse()).transpose()?.unwrap_or(53317);
++    let port: u16 = args
++        .next()
++        .map(|arg| arg.parse())
++        .transpose()?
++        .unwrap_or(53317);
+     let pin = args.next();
+ 
+     let mut rng = rand::rng();
+ 
+     // Random fingerprint in the SHA-256 uppercase hex format.
+     // A fresh one per run, so the receiver treats every run as a new device.
+-    let fingerprint: String = (0..32).map(|_| format!("{:02X}", rng.random::<u8>())).collect();
++    let fingerprint: String = (0..32)
++        .map(|_| format!("{:02X}", rng.random::<u8>()))
++        .collect();
+ 
+     let files: HashMap<String, FileDto> = (0..FILE_COUNT)
+         .map(|i| {
+@@ -79,7 +85,10 @@ async fn main() -> anyhow::Result<()> {
+         .await?;
+ 
+     let Some(response) = prepared.response else {
+-        println!("Receiver accepted no files (status {})", prepared.status_code);
++        println!(
++            "Receiver accepted no files (status {})",
++            prepared.status_code
++        );
+         return Ok(());
+     };
+     println!(
+diff --git a/packages/core/src/discovery/mod.rs b/packages/core/src/discovery/mod.rs
+index 2dba8d6..5be8eef 100644
+--- a/packages/core/src/discovery/mod.rs
++++ b/packages/core/src/discovery/mod.rs
+@@ -590,6 +590,7 @@ pub async fn start(config: DiscoveryConfig, stop_rx: oneshot::Receiver<()>) -> D
+                         ip,
+                         scope_id,
+                         message,
++                        ..
+                     } => {
+                         if !state.answering.load(Ordering::Relaxed) {
+                             continue;
+diff --git a/packages/core/src/discovery/store.rs b/packages/core/src/discovery/store.rs
+index 7593463..23f4711 100644
+--- a/packages/core/src/discovery/store.rs
++++ b/packages/core/src/discovery/store.rs
+@@ -1239,7 +1239,10 @@ mod tests {
+             Ok(()),
+             SystemTime::now(),
+         );
+-        assert!(matches!(event, Some(None)), "expected no event, got {event:?}");
++        assert!(
++            matches!(event, Some(None)),
++            "expected no event, got {event:?}"
++        );
+ 
+         let known = store.by_fingerprint("a").unwrap();
+         assert_eq!(ranked_hosts(&known), ["192.168.0.10"]);
+diff --git a/packages/core/src/http/server/common/save.rs b/packages/core/src/http/server/common/save.rs
+index b12645d..35f8621 100644
+--- a/packages/core/src/http/server/common/save.rs
++++ b/packages/core/src/http/server/common/save.rs
+@@ -1,3 +1,4 @@
++// Modified by DropBridge: Preserve checksum mismatch responses for streamed destinations.
+ use crate::crypto;
+ use bytes::Bytes;
+ use http_body_util::BodyExt;
+@@ -109,6 +110,7 @@ pub(crate) async fn save_req_to_target(
+     file_size: u64,
+     expected_sha256: Option<&str>,
+     timestamps: FileTimestamps,
++    cancel: tokio_util::sync::CancellationToken,
+ ) -> SaveResult {
+     use sha2::{Digest, Sha256};
+ 
+@@ -165,7 +167,12 @@ pub(crate) async fn save_req_to_target(
+     let mut hasher = expected_sha256.map(|_| Sha256::new());
+     let mut body = req.into_body();
+     let mut stream_error = false;
+-    while let Some(frame) = body.frame().await {
++    loop {
++        let frame = tokio::select! {
++            biased;
++            _ = cancel.cancelled() => { stream_error = true; break; }
++            frame = body.frame() => match frame { Some(frame) => frame, None => break },
++        };
+         match frame {
+             Ok(frame) => {
+                 let Ok(data) = frame.into_data() else {
+@@ -200,12 +207,13 @@ pub(crate) async fn save_req_to_target(
+         if stream_error {
+             // The file writer (if any) fails with a size mismatch or its own
+             // write error once the channel is closed; collect that reason.
+-            let error = match app_result_tx.is_some() {
+-                true => match result_rx.await {
+-                    Ok(Err(err)) => Some(err),
+-                    _ => None,
+-                },
+-                false => None,
++            let error = match result_rx.await {
++                Ok(Err(error)) => Some(error),
++                // The destination may have committed all offered bytes before cancellation.
++                Ok(Ok(())) if cancel.is_cancelled() && app_result_tx.is_none() => {
++                    break 'outcome (SaveResult::Success, None);
++                }
++                _ => None,
+             };
+             break 'outcome (
+                 SaveResult::Failed,
+@@ -213,15 +221,8 @@ pub(crate) async fn save_req_to_target(
+             );
+         }
+ 
+-        match result_rx.await {
+-            Ok(Ok(())) => (),
+-            Ok(Err(err)) => {
+-                tracing::warn!("Failed to process file: {err}");
+-                break 'outcome (SaveResult::Failed, Some(err));
+-            }
+-            Err(_) => break 'outcome (SaveResult::Failed, Some("Upload aborted".to_string())),
+-        }
+-
++        // Wait for the destination to finish cleanup before reporting a retryable mismatch.
++        let destination = result_rx.await;
+         if let (Some(hasher), Some(expected)) = (hasher, expected_sha256) {
+             let actual = crypto::hash::to_hex(&hasher.finalize());
+             if !actual.eq_ignore_ascii_case(expected) {
+@@ -233,6 +234,15 @@ pub(crate) async fn save_req_to_target(
+             }
+         }
+ 
++        match destination {
++            Ok(Ok(())) => (),
++            Ok(Err(err)) => {
++                tracing::warn!("Failed to process file: {err}");
++                break 'outcome (SaveResult::Failed, Some(err));
++            }
++            Err(_) => break 'outcome (SaveResult::Failed, Some("Upload aborted".to_string())),
++        }
++
+         (SaveResult::Success, None)
+     };
+ 
+diff --git a/packages/core/src/http/server/common/session.rs b/packages/core/src/http/server/common/session.rs
+index c909a31..f8ef5be 100644
+--- a/packages/core/src/http/server/common/session.rs
++++ b/packages/core/src/http/server/common/session.rs
+@@ -1,3 +1,4 @@
++// Modified by DropBridge: Carry cancellation into active upload workers.
+ use crate::http::server::PeerIp;
+ use crate::model::transfer::FileDto;
+ use std::collections::HashMap;
+@@ -28,6 +29,7 @@ pub(crate) struct PendingSessionV2 {
+ }
+ 
+ pub(crate) struct UploadSessionV2 {
++    pub(crate) cancel: CancellationToken,
+     pub(crate) session_id: String,
+ 
+     /// The IP address of the sender. Uploads are only accepted from this address.
+@@ -42,7 +44,7 @@ impl UploadSessionV2 {
+     pub(crate) fn is_complete(&self) -> bool {
+         self.files
+             .values()
+-            .all(|file| matches!(file.status, FileStatusV2::Finished | FileStatusV2::Failed))
++            .all(|file| matches!(file.status, FileStatusV2::Finished | FileStatusV2::Failed | FileStatusV2::Cancelled))
+     }
+ }
+ 
+@@ -62,6 +64,7 @@ pub(crate) struct SessionFileV2 {
+ 
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+ pub(crate) enum FileStatusV2 {
++    Cancelled,
+     Pending,
+     InProgress,
+     Finished,
+diff --git a/packages/core/src/http/server/mod.rs b/packages/core/src/http/server/mod.rs
+index e96f858..b857067 100644
+--- a/packages/core/src/http/server/mod.rs
++++ b/packages/core/src/http/server/mod.rs
+@@ -1,3 +1,4 @@
++// Modified by DropBridge: optional application snapshots for incoming transfers.
+ pub mod common;
+ mod connection_limit;
+ pub mod internal;
+@@ -52,6 +53,7 @@ pub struct ServerConfigV2 {
+ 
+ /// Runtime state of the v2 protocol endpoints.
+ pub(crate) struct V2State {
++    observer: std::sync::OnceLock<UploadObserver>,
+     /// Optional PIN required for prepare-upload requests.
+     pub(crate) pin: Option<String>,
+ 
+@@ -101,6 +103,7 @@ impl AppState {
+     ) -> Self {
+         let v2 = v2_config.map(|config| {
+             Arc::new(V2State {
++                observer: Default::default(),
+                 pin: config.pin,
+                 verify_checksums: config.verify_checksums,
+                 event_tx: config.event_tx,
+@@ -144,7 +147,16 @@ pub struct ServerHandle {
+     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+ }
+ 
++/// Ordered, token-free snapshots. The callback must not block on I/O.
++pub type UploadObserver = Arc<dyn Fn(serde_json::Value) + Send + Sync>;
++
+ impl ServerHandle {
++    pub fn observe_uploads(&self, observer: UploadObserver) {
++        if let Some(v2) = &self.v2 {
++            assert!(v2.observer.set(observer).is_ok(), "upload observer already installed");
++        }
++    }
++
+     /// The port the listeners are bound to. Relevant when the server was
+     /// started with port 0, where the OS picks the port.
+     pub fn port(&self) -> u16 {
+diff --git a/packages/core/src/http/server/v2.rs b/packages/core/src/http/server/v2.rs
+index 48b11d9..2cb2ba4 100644
+--- a/packages/core/src/http/server/v2.rs
++++ b/packages/core/src/http/server/v2.rs
+@@ -1,3 +1,4 @@
++// Modified by DropBridge: Interrupt active request bodies when their upload session is cancelled.
+ use crate::http::dto_v2::{
+     InfoResponseDtoV2, PrepareUploadRequestDtoV2, PrepareUploadResponseDtoV2, RegisterDtoV2,
+     RegisterResponseDtoV2,
+@@ -235,6 +236,39 @@ pub(crate) async fn info(state: AppState) -> Result<JsonResponse<InfoResponseDto
+     })
+ }
+ 
++// Report the protocol owner's disposition, including the retry budget. The
++// stream destination confirms publication before a file can become Finished.
++fn report_upload(v2: &V2State, session: &UploadSessionV2) {
++    let Some(observer) = v2.observer.get() else { return };
++    let mut files = std::collections::BTreeMap::new();
++    let mut completed = 0;
++    let mut bytes = 0u64;
++    let mut size = 0u64;
++    for (id, file) in &session.files {
++        let state = match file.status {
++            FileStatusV2::Finished => {
++                completed += 1;
++                bytes = bytes.saturating_add(file.dto.size);
++                "completed"
++            }
++            FileStatusV2::Cancelled => "cancelled",
++            FileStatusV2::Failed => "failed",
++            FileStatusV2::InProgress => "receiving",
++            FileStatusV2::Pending if file.attempts > 0 => "retryable_failure",
++            FileStatusV2::Pending => "pending",
++        };
++        files.insert(id, serde_json::json!({"name":file.dto.file_name,"state":state,"size":file.dto.size,"attempts":file.attempts}));
++        size = size.saturating_add(file.dto.size);
++    }
++    let state = if !session.is_complete() { "receiving" }
++        else if completed == files.len() { "completed" }
++        else if session.cancel.is_cancelled() { "cancelled" }
++        else if completed > 0 { "partial" } else { "failed" };
++    observer(serde_json::json!({"id":session.session_id,"direction":"incoming","protocol":"LocalSend",
++        "state":state,"files":files,"size":size,"bytes":bytes,"remainingBytes":size.saturating_sub(bytes),
++        "detail":format!("{completed}/{} files",files.len())}));
++}
++
+ pub(crate) async fn prepare_upload(
+     req: Request<Incoming>,
+     state: AppState,
+@@ -372,11 +406,14 @@ pub(crate) async fn prepare_upload(
+ 
+     {
+         let mut slot = v2.session.lock().await;
+-        *slot = Some(SessionStateV2::Active(UploadSessionV2 {
++        let session = UploadSessionV2 {
++            cancel: cancelled,
+             session_id: session_id.clone(),
+             sender_ip: client_info.ip,
+             files,
+-        }));
++        };
++        report_upload(&v2, &session);
++        *slot = Some(SessionStateV2::Active(session));
+     }
+     pending_guard.disarm();
+ 
+@@ -412,7 +449,7 @@ pub(crate) async fn upload(
+     };
+ 
+     // Validate the request and mark the file as in progress.
+-    let file_dto = {
++    let (file_dto, cancel) = {
+         let mut slot = v2.session.lock().await;
+         let Some(SessionStateV2::Active(session)) = slot.as_mut() else {
+             return Err(invalid_token_error());
+@@ -428,7 +465,9 @@ pub(crate) async fn upload(
+         }
+         file.status = FileStatusV2::InProgress;
+         file.attempts = file.attempts.saturating_add(1);
+-        file.dto.clone()
++        let dto = file.dto.clone();
++        report_upload(&v2, session);
++        (dto, session.cancel.clone())
+     };
+ 
+     // Marks the file as failed if this request is aborted mid-transfer.
+@@ -470,8 +509,8 @@ pub(crate) async fn upload(
+         file_size,
+         expected_sha256.as_deref(),
+         timestamps,
+-    )
+-    .await;
++        cancel,
++    ).await;
+ 
+     upload_guard.finish(result).await;
+ 
+@@ -524,10 +563,16 @@ pub(crate) async fn cancel(
+     if let Some(session_id) = session_id {
+         let cancelled = {
+             let mut slot = v2.session.lock().await;
+-            match slot.as_ref() {
++            match slot.as_mut() {
+                 Some(SessionStateV2::Active(session))
+                     if session.session_id == *session_id && session.sender_ip == client_info.ip =>
+                 {
++                    session.cancel.cancel();
++                    for file in session.files.values_mut() {
++                        if file.status == FileStatusV2::Pending { file.status = FileStatusV2::Cancelled; }
++                    }
++                    report_upload(&v2, session);
++                    if !session.is_complete() { return Ok(Response::new(empty_body())); }
+                     *slot = None;
+                     true
+                 }
+@@ -684,7 +729,7 @@ const MAX_UPLOAD_ATTEMPTS: u8 = 3;
+ /// [MAX_UPLOAD_ATTEMPTS] is not exhausted) so the sender can retry the upload
+ /// with the same token; the session stays active in that case.
+ async fn finalize_file(v2: &V2State, session_id: &str, file_id: &str, result: SaveResult) {
+-    let session_ended = {
++    let end_reason = {
+         let mut slot = v2.session.lock().await;
+         let Some(SessionStateV2::Active(session)) = slot.as_mut() else {
+             return;
+@@ -696,6 +741,7 @@ async fn finalize_file(v2: &V2State, session_id: &str, file_id: &str, result: Sa
+             if file.status == FileStatusV2::InProgress {
+                 file.status = match result {
+                     SaveResult::Success => FileStatusV2::Finished,
++                    _ if session.cancel.is_cancelled() => FileStatusV2::Cancelled,
+                     SaveResult::HashMismatch if file.attempts < MAX_UPLOAD_ATTEMPTS => {
+                         FileStatusV2::Pending
+                     }
+@@ -703,22 +749,21 @@ async fn finalize_file(v2: &V2State, session_id: &str, file_id: &str, result: Sa
+                 };
+             }
+         }
+-        match session.is_complete() {
+-            true => {
+-                *slot = None;
+-                true
+-            }
+-            false => false,
+-        }
++        report_upload(v2, session);
++        if session.is_complete() {
++            let reason = if session.cancel.is_cancelled() { SessionEndReasonV2::Cancelled } else { SessionEndReasonV2::Finished };
++            *slot = None;
++            Some(reason)
++        } else { None }
+     };
+ 
+-    if session_ended {
++    if let Some(reason) = end_reason {
+         tracing::info!("Upload session finished: {session_id}");
+         let _ = v2
+             .event_tx
+             .send(ServerEventV2::SessionEnd {
+                 session_id: session_id.to_string(),
+-                reason: SessionEndReasonV2::Finished,
++                reason,
+             })
+             .await;
+     }
+diff --git a/packages/core/src/multicast/mod.rs b/packages/core/src/multicast/mod.rs
+index df06a32..a130cac 100644
+--- a/packages/core/src/multicast/mod.rs
++++ b/packages/core/src/multicast/mod.rs
+@@ -12,7 +12,7 @@ mod socket;
+ 
+ use crate::model::discovery::{DeviceType, MulticastMessageV2, ProtocolType};
+ use crate::util::interface::InterfaceFilter;
+-use serde::Serialize;
++use serde::{Deserialize, Serialize};
+ use socket::MulticastSocket;
+ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+ use std::sync::Arc;
+@@ -147,6 +147,8 @@ pub enum MulticastEvent {
+ 
+         /// The message as it was received.
+         message: MulticastMessageV2,
++        /// Whether the sender is asking for a registration reply.
++        announce: bool,
+     },
+ 
+     /// Every receive socket failed permanently, e.g. because the OS
+@@ -172,10 +174,11 @@ struct MulticastState {
+ }
+ 
+ /// A [`MulticastMessageV2`] plus the legacy `announce` flag of protocol v2.
+-#[derive(Serialize)]
++#[derive(Serialize, Deserialize)]
+ struct AnnouncedMessage {
+     #[serde(flatten)]
+     message: MulticastMessageV2,
++    #[serde(default)]
+     announce: bool,
+ }
+ 
+@@ -364,7 +367,7 @@ async fn receive_loop(
+             }
+         };
+ 
+-        let message = match serde_json::from_slice::<MulticastMessageV2>(&buffer[..size]) {
++        let AnnouncedMessage { message, announce } = match serde_json::from_slice(&buffer[..size]) {
+             Ok(message) => message,
+             Err(err) => {
+                 tracing::warn!("Could not parse multicast message from {source}: {err:#}");
+@@ -384,6 +387,7 @@ async fn receive_loop(
+                 _ => None,
+             },
+             message,
++            announce,
+         };
+ 
+         if event_tx.send(event).await.is_err() {
+diff --git a/packages/core/tests/discovery.rs b/packages/core/tests/discovery.rs
+index 519a96c..0beb0be 100644
+--- a/packages/core/tests/discovery.rs
++++ b/packages/core/tests/discovery.rs
+@@ -296,7 +296,8 @@ async fn test_subnet_scan_finds_device_on_loopback() {
+     let (server_port, _server_stop) =
+         start_register_server("ScanTarget", "scan-fingerprint", None).await;
+ 
+-    let Some(mut instance) = start_instance("Scanner", multicast_port, announce_port()).await else {
++    let Some(mut instance) = start_instance("Scanner", multicast_port, announce_port()).await
++    else {
+         return skip("no network interface available for multicast");
+     };
+ 
+@@ -446,7 +447,8 @@ async fn test_announcement_is_answered_and_device_stored() {
+ 
+     // The receiver answers the announcement with a register request to the
+     // announcer's HTTP server, so the announcer needs a real one.
+-    let Some(mut receiver) = start_instance("Receiver", multicast_port, announce_port()).await else {
++    let Some(mut receiver) = start_instance("Receiver", multicast_port, announce_port()).await
++    else {
+         return skip("no network interface available for multicast");
+     };
+     let announcer_cert = generate_self_signed().expect("Failed to generate an identity");
+diff --git a/packages/core/tests/multicast.rs b/packages/core/tests/multicast.rs
+index f5a7ba9..b9b63b5 100644
+--- a/packages/core/tests/multicast.rs
++++ b/packages/core/tests/multicast.rs
+@@ -48,6 +48,7 @@ impl TestInstance {
+                 ip,
+                 scope_id,
+                 message,
++                ..
+             } = event
+             else {
+                 continue;
+diff --git a/packages/core/tests/v2_tls_pinning.rs b/packages/core/tests/v2_tls_pinning.rs
+index 744e427..b03f555 100644
+--- a/packages/core/tests/v2_tls_pinning.rs
++++ b/packages/core/tests/v2_tls_pinning.rs
+@@ -505,7 +505,10 @@ async fn test_client_without_cert_cannot_claim_fingerprint() {
+     })
+     .await
+     .expect("the authenticated register should arrive");
+-    assert_eq!(*server.registers.lock().await, vec![peer.fingerprint.clone()]);
++    assert_eq!(
++        *server.registers.lock().await,
++        vec![peer.fingerprint.clone()]
++    );
+ 
+     // A prepare-upload still reaches the application (browsers upload this
+     // way), but as an anonymous sender, not as the claimed favorite.
+diff --git a/packages/localsend_isolates/rust/src/api/http.rs b/packages/localsend_isolates/rust/src/api/http.rs
+index 005e1b9..5435621 100644
+--- a/packages/localsend_isolates/rust/src/api/http.rs
++++ b/packages/localsend_isolates/rust/src/api/http.rs
+@@ -4,8 +4,8 @@ use crate::frb_generated::StreamSink;
+ use flutter_rust_bridge::frb;
+ pub use localsend::http::client::{ClientError, LsHttpClientVersion};
+ pub use localsend::http::dto::{
+-    PrepareUploadRequestDto, PrepareUploadResponseDto, PrepareUploadResult,
+-    RegisterDto, RegisterResponseDto,
++    PrepareUploadRequestDto, PrepareUploadResponseDto, PrepareUploadResult, RegisterDto,
++    RegisterResponseDto,
+ };
+ use localsend::model::discovery::ProtocolType;
+ use localsend::util::error::ErrorChain;
+diff --git a/packages/localsend_isolates/rust/src/api/server.rs b/packages/localsend_isolates/rust/src/api/server.rs
+index db4de7d..15df09d 100644
+--- a/packages/localsend_isolates/rust/src/api/server.rs
++++ b/packages/localsend_isolates/rust/src/api/server.rs
+@@ -8,7 +8,7 @@ use localsend::http::server::internal::{InternalConfig, InternalEvent};
+ pub use localsend::http::server::v2::SessionEndReasonV2;
+ use localsend::http::server::v2::{PrepareUploadDecisionV2, ServerEventV2};
+ use localsend::http::server::web::{
+-    WebConfig, WebMode as CoreWebMode, WebDownloadConfig, WebDownloadEvent,
++    WebConfig, WebDownloadConfig, WebDownloadEvent, WebMode as CoreWebMode,
+ };
+ pub use localsend::http::server::web::{WebI18n, WebPages};
+ use localsend::http::state::ClientInfo;
+diff --git a/packages/localsend_isolates/rust/src/frb_generated.rs b/packages/localsend_isolates/rust/src/frb_generated.rs
+index 11db9bd..87bf9bc 100644
+--- a/packages/localsend_isolates/rust/src/frb_generated.rs
++++ b/packages/localsend_isolates/rust/src/frb_generated.rs
+@@ -33,7 +33,7 @@ use crate::api::server::*;
+ use crate::api::stream::*;
+ use crate::api::webrtc::*;
+ use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
+-use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
++use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+ use flutter_rust_bridge::{Handler, IntoIntoDart};
+ 
+ // Section: boilerplate
+@@ -8240,7 +8240,7 @@ mod io {
+     use flutter_rust_bridge::for_generated::byteorder::{
+         NativeEndian, ReadBytesExt, WriteBytesExt,
+     };
+-    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
++    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+     use flutter_rust_bridge::{Handler, IntoIntoDart};
+ 
+     // Section: boilerplate
+@@ -8424,7 +8424,7 @@ mod web {
+     };
+     use flutter_rust_bridge::for_generated::wasm_bindgen;
+     use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
+-    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
++    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+     use flutter_rust_bridge::{Handler, IntoIntoDart};
+ 
+     // Section: boilerplate

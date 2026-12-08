@@ -3,7 +3,7 @@ name: iOS build and Simulator smoke
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: ['cloud-qa/**']
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -13,6 +13,8 @@ on:
       - 'web/**'
       - 'third_party/**'
       - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ios.yml'
 
 permissions:
   contents: read
@@ -45,18 +47,25 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
           xcrun --sdk iphonesimulator --show-sdk-path
-          rustup show
+          rustup toolchain install 1.97.1 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
           rustc -Vv
           cargo -V
-          if ! command -v xcodegen >/dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-          fi
-          xcodegen --version
+          tools="$RUNNER_TEMP/xcodegen"
+          mkdir -p "$tools"
+          curl -fLsS --retry 2 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$tools/xcodegen.zip"
+          echo 'a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  xcodegen.zip' > "$tools/XCODEGEN_SHA256"
+          (cd "$tools" && shasum -a 256 -c XCODEGEN_SHA256)
+          unzip -q "$tools/xcodegen.zip" -d "$tools"
+          xcodegen=$(find "$tools" -type f -name xcodegen -perm -100 -print -quit)
+          test -n "$xcodegen"
+          "$xcodegen" --version
+          dirname "$xcodegen" >> "$GITHUB_PATH"
           echo "DROPBRIDGE_OUTPUT_DIR=$RUNNER_TEMP/ios-delivery" >> "$GITHUB_ENV"
       - name: Build device and Simulator applications
         shell: bash
         run: |
           set -euo pipefail
+          sh scripts/fetch-upstream.sh
           mkdir -p "$DROPBRIDGE_OUTPUT_DIR"
           git rev-parse HEAD > "$DROPBRIDGE_OUTPUT_DIR/GIT_COMMIT.txt"
           python3 scripts/source_sha.py --print-only > "$DROPBRIDGE_OUTPUT_DIR/SOURCE_TREE_SHA256.txt"
@@ -88,20 +97,44 @@ jobs:
           sleep 5
           ps -p "$pid" -o pid=,comm= | tee "$out/SIMULATOR_PROCESS.txt"
           test -s "$out/SIMULATOR_PROCESS.txt"
+          for attempt in $(seq 1 15); do
+            ports=$(lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN -Fn | sed -nE 's/^n127\.0\.0\.1:([0-9]+)$/\1/p') || ports=''
+            for port in $ports; do
+              base="http://127.0.0.1:$port"
+              if curl --noproxy '*' --max-time 2 -fsS "$base/" -o "$work/runtime.html" &&
+                 grep -Fq '<title>DropBridge</title>' "$work/runtime.html"; then
+                status=$(curl --noproxy '*' --max-time 2 -sS -o /dev/null -w '%{http_code}' "$base/api/ready")
+                test "$status" = 401
+                printf '%s\n' 'Embedded Rust served the management page and rejected unauthenticated readiness.' > "$out/SIMULATOR_RUNTIME.txt"
+                break 2
+              fi
+            done
+            sleep 1
+          done
+          test -s "$out/SIMULATOR_RUNTIME.txt"
           xcrun simctl io "$udid" screenshot "$out/SIMULATOR.png"
           xcrun simctl terminate "$udid" "$bundle"
       - name: Verify and label archives
         shell: bash
         run: |
           set -euo pipefail
-          cd "$DROPBRIDGE_OUTPUT_DIR"
-          for archive in ./*.zip; do unzip -t "$archive"; done
-          printf '%s\n' 'Simulator launch smoke tested; iPhoneOS app unsigned, not installable as-is.' > ARTIFACT_STATUS.txt
-          shasum -a 256 ./*.zip > SHA256SUMS.txt
-          shasum -a 256 -c SHA256SUMS.txt
+          out="$DROPBRIDGE_OUTPUT_DIR"
+          for archive in "$out"/*.zip; do unzip -t "$archive"; done
+          python3 scripts/ci-receipt.py "$out" iOS-device-and-arm64-simulator \
+            'Unsigned device app; not installable as-is. Simulator app installed and launched.' \
+            'Actual Simulator launch, screenshot, embedded loopback server and unauthenticated API check' \
+            DropBridge.xcframework.zip DropBridge-iphoneos-unsigned.app.zip \
+            DropBridge-iphonesimulator-unsigned.app.zip SIMULATOR.png
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: DroidBridge-iOS-${{ github.sha }}
-          path: ${{ runner.temp }}/ios-delivery/
+          path: |
+            ${{ runner.temp }}/ios-delivery/*.zip
+            ${{ runner.temp }}/ios-delivery/*.txt
+            ${{ runner.temp }}/ios-delivery/*.json
+            ${{ runner.temp }}/ios-delivery/*.png
+            ${{ runner.temp }}/ios-delivery/LICENSE
+            ${{ runner.temp }}/ios-delivery/THIRD_PARTY_NOTICES.md
+            ${{ runner.temp }}/ios-delivery/licenses/
           if-no-files-found: error
           retention-days: 14

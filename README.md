@@ -4,7 +4,7 @@
 
 DroidBridge (previously developed as DropBridge) is a cross-platform file transfer project designed around a shared Rust core and thin native interfaces. Its goal is to let devices exchange original files without a mandatory account or central cloud relay.
 
-> **Development status:** Public repository bootstrap. The existing product source has not yet been imported into this repository. Platform support, interoperability and downloadable builds are not yet verified here.
+> **Development status:** Public QA preview. This repository contains the current product, including the Rust daemons, management UI and native platform shells. Published build receipts identify the exact commit and the scope of every test.
 
 ## Design
 
@@ -27,14 +27,22 @@ The forks are independent upstream sources, not already integrated product featu
 
 ## Builds and testing
 
-[GitHub Actions](https://github.com/juhjuhx/DroidBridge/actions) is the planned build and test center. The priority is an iOS Simulator app that builds, installs and launches on a hosted macOS runner, plus a clearly labeled unsigned iPhoneOS build. A device-installable IPA requires legitimate Apple signing and provisioning.
+[GitHub Actions](../../actions) builds the product on hosted runners. Open a completed run to download its artifacts, checksums and provenance. Published preview downloads, when available, are listed under [Releases](../../releases).
 
-Desktop and Android artifacts will follow the imported project's actual build entry points. An artifact is downloadable only after its workflow succeeds. No physical-device or native-radio interoperability is claimed from CI alone.
+| Target | Workflow checks |
+|---|---|
+| iOS | Device and Simulator builds, XCFramework, Simulator install, launch, embedded runtime and screenshot. Device signing requires provisioning. |
+| Windows x64 | Single-executable packaging and a smoke test of the included daemon. QA executable is unsigned. |
+| macOS Universal | ARM64 and x86_64 slices, ad-hoc signature and a native startup/shutdown test on Apple Silicon. |
+| Linux x64 and ARM64 | Native runnable package and Guest transfer smoke test on each architecture. |
+| Android ARM64 | Debug APK, packaged AArch64 JNI and v2 signature using the CI debug certificate. |
+
+Run results govern download availability. See the [cloud build guide](docs/cloud-build.md) for toolchain, signing and device-test limits.
 
 ## 繁體中文
 
-DroidBridge 目標為跨五平台的本地檔案互傳工具，以 Rust 共用核心、原生平台整合與免安裝瀏覽器接收為主要設計。現階段正在匯入既有專案與建立 GitHub CI；實際下載及支援狀態以成功建置與測試證據為準。
+DroidBridge 是跨五平台的本機檔案互傳工具，以 Rust 共用核心、原生平台介面與免安裝瀏覽器接收為主要設計。QA 下載、簽章及實測範圍以各次 Actions 回執為準。實體 AirDrop、Quick Share、Bluetooth 與跨設備互通分開驗收。
 
 ## License
 
-Original repository-owned material is provided under [MIT](LICENSE). Third-party components retain their own licenses and notices.
+Original repository-owned material is provided under [MIT](LICENSE). Third-party components retain their own [licenses and notices](THIRD_PARTY_NOTICES.md).

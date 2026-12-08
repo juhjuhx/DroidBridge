@@ -1,0 +1,10 @@
+LIBRARY WINHTTP.dll
+EXPORTS
+WinHttpOpen
+WinHttpSetTimeouts
+WinHttpConnect
+WinHttpOpenRequest
+WinHttpSendRequest
+WinHttpReceiveResponse
+WinHttpQueryHeaders
+WinHttpCloseHandle

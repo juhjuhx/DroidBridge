@@ -1,0 +1,188 @@
+name: Hosted platform QA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['cloud-qa/**']
+    paths:
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'crates/**'
+      - 'web/**'
+      - 'platform/**'
+      - 'scripts/**'
+      - '.github/workflows/qa-platforms.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Build and verify Linux package
+        env:
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.1 --profile minimal
+          sh scripts/fetch-upstream.sh
+          export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/delivery"
+          sh scripts/build-linux.sh "$TARGET"
+          name="DropBridge-linux-$ARCH"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          tar -xzf "$DROPBRIDGE_OUTPUT_DIR/$name.tar.gz" -C "$work"
+          python3 scripts/test-desktop-runtime.py "$work/$name/bridge-daemon" --guest-restart | tee "$DROPBRIDGE_OUTPUT_DIR/RUNTIME_SMOKE.txt"
+          python3 scripts/ci-receipt.py "$DROPBRIDGE_OUTPUT_DIR" "$TARGET" unsigned \
+            'Native CLI startup, authenticated status, Guest persistence and shutdown' "$name.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DroidBridge-Linux-${{ matrix.arch }}-${{ github.sha }}
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Build Universal app and exercise Apple Silicon runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.1 --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          sh scripts/fetch-upstream.sh
+          export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/delivery"
+          . scripts/build-env.sh
+          dropbridge_build_env "$PWD" macos-universal artifacts/user-delivery
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --locked --release -p bridge-daemon --target "$target"
+          done
+          sh scripts/build-mac-universal.sh
+          archive="$DROPBRIDGE_OUTPUT_DIR/DropBridge-macOS-Universal.zip"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          unzip -t "$archive"
+          ditto -x -k "$archive" "$work"
+          app="$work/DropBridge.app"
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/bridge-daemon" -verify_arch arm64 x86_64
+          lipo "$app/Contents/Resources/DropBridgeShareHelper" -verify_arch arm64 x86_64
+          python3 scripts/test-desktop-runtime.py "$app/Contents/MacOS/bridge-daemon" --guest-restart | tee "$DROPBRIDGE_OUTPUT_DIR/RUNTIME_SMOKE.txt"
+          python3 scripts/ci-receipt.py "$DROPBRIDGE_OUTPUT_DIR" macos-universal ad-hoc \
+            'ARM64 native runtime, authenticated status, Guest persistence, shutdown; Intel slices inspected' \
+            DropBridge-macOS-Universal.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DroidBridge-macOS-Universal-${{ github.sha }}
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: {python-version: '3.12'}
+      - name: Build Windows x64 single executable and exercise embedded runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.1 --profile minimal --target x86_64-pc-windows-msvc
+          export PYTHON=python
+          sh scripts/fetch-upstream.sh
+          cargo build --locked --release -p bridge-daemon --target x86_64-pc-windows-msvc
+          out="$(cygpath -u "$RUNNER_TEMP")/delivery"
+          mkdir -p "$out"
+          export PATH="/c/Program Files/LLVM/bin:$PATH"
+          daemon="$PWD/target/x86_64-pc-windows-msvc/release/bridge-daemon.exe"
+          sh platform/windows/standalone/build.sh "$daemon" "$out/DropBridge.exe"
+          python - "$daemon" "$out/DropBridge.exe" <<'PY'
+          from pathlib import Path
+          import struct
+          import sys
+
+          daemon, package = (Path(name).read_bytes() for name in sys.argv[1:])
+          for binary in (daemon, package):
+              offset = struct.unpack_from("<I", binary, 0x3c)[0]
+              assert binary[offset:offset + 4] == b"PE\0\0"
+              assert struct.unpack_from("<H", binary, offset + 4)[0] == 0x8664
+              assert struct.unpack_from("<H", binary, offset + 24)[0] == 0x20b
+          assert package.count(daemon) == 1
+          PY
+          python scripts/test-desktop-runtime.py "$daemon" --guest-restart | tee "$out/RUNTIME_SMOKE.txt"
+          cp platform/windows/standalone/*.ps1 "$out/"
+          python scripts/ci-receipt.py "$out" x86_64-pc-windows-msvc unsigned \
+            'PE32+ GUI launcher and byte-identical embedded daemon; daemon startup, Guest persistence and shutdown' DropBridge.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DroidBridge-Windows-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and verify the native ARM64 APK
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.1 --profile minimal --target aarch64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+          export ANDROID_HOME="${ANDROID_HOME:?}"
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/delivery"
+          sh scripts/fetch-upstream.sh
+          sh scripts/build-android.sh
+          apk="$DROPBRIDGE_OUTPUT_DIR/DropBridge-arm64-debug.apk"
+          unzip -t "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee "$DROPBRIDGE_OUTPUT_DIR/SIGNATURE.txt"
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$DROPBRIDGE_OUTPUT_DIR/SIGNATURE.txt"
+          unzip -p "$apk" lib/arm64-v8a/libdropbridge_mobile.so > "$RUNNER_TEMP/libdropbridge_mobile.so"
+          file "$RUNNER_TEMP/libdropbridge_mobile.so" | grep 'ELF 64-bit.*ARM aarch64'
+          python3 scripts/ci-receipt.py "$DROPBRIDGE_OUTPUT_DIR" arm64-v8a 'ephemeral CI debug certificate' \
+            'APK CRC, AArch64 JNI and v2 signature; device runtime pending' DropBridge-arm64-debug.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DroidBridge-Android-ARM64-${{ github.sha }}
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,47 @@
+[package]
+name = "bridge-adapters"
+edition.workspace = true
+version.workspace = true
+
+[features]
+default = []
+# Optional Object Push Profile transport; no Bluetooth stack is required to
+# build the default product.
+obex = ["dep:obex-protocol"]
+# BlueZ OBEX Object Push over D-Bus (Linux). Optional; not in default build.
+obex-bluez = ["obex", "dep:zbus"]
+owly-probe = ["dep:zbus"]
+# GPL-3.0 upstream engine. Optional only; not shipped in default release.
+quickshare = ["dep:rqs_lib"]
+
+[dependencies]
+bridge-core = { path = "../core" }
+bridge-platform = { path = "../platform" }
+if-addrs = "0.15"
+localsend = { path = "../../third_party/localsend/packages/core", features = ["http", "multicast", "discovery"] }
+tokio.workspace = true
+tokio-util = "0.7"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+futures.workspace = true
+axum.workspace = true
+hyper-util = { version = "0.1", features = ["server", "http1", "service", "tokio"] }
+tower-http.workspace = true
+sha2.workspace = true
+rand.workspace = true
+uuid.workspace = true
+hex.workspace = true
+anyhow = "1"
+url.workspace = true
+mdns-sd = "0.22"
+base64 = "0.23"
+httpdate = "1"
+obex-protocol = { version = "0.1", features = ["tokio"], optional = true }
+zbus = { version = "5", features = ["tokio"], optional = true }
+rqs_lib = { git = "https://github.com/ignotusbucius/open-quickshare", rev = "5726d3fe51f98659d987e87d47a4a46a0d9e20d1", optional = true }
+tempfile.workspace = true
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["stream", "rustls"] }

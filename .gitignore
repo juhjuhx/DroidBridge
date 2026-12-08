@@ -1,0 +1,15 @@
+/target/
+/artifacts/
+/manifests/
+/third_party/
+/shared/
+/received/
+/.dropbridge-build.local.json
+/platform/android/local.properties
+/platform/android/.gradle/
+/platform/android/.kotlin/
+/platform/android/app/build/
+/platform/android/app/src/main/jniLibs/
+*.part
+.DS_Store
+__pycache__/

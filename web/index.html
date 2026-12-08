@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>DropBridge</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>DropBridge</h1>
+  <span id="connection" class="badge">connecting…</span>
+  <nav aria-label="主選單">
+    <button data-tab="transfer" class="tab active">轉檔</button>
+    <button data-tab="devices" class="tab">附近裝置</button>
+    <button data-tab="guest" class="tab">Guest</button>
+    <button data-tab="history" class="tab">記錄</button>
+    <button data-tab="settings" class="tab">設定</button>
+  </nav>
+</header>
+<main>
+<section id="tab-transfer" class="tab-panel">
+  <div class="grid-2">
+    <div class="card">
+      <h2>選擇要傳送的檔案</h2>
+      <p class="hint">選擇檔案後，可傳給附近裝置，或建立瀏覽器下載連結。</p>
+      <button type="button" id="drop-zone" class="card">選擇或拖入檔案（可多選）</button>
+      <button id="native-pick" type="button" hidden>從電腦選檔（直接讀取原檔）</button>
+      <button id="folder-pick" type="button" hidden>選擇資料夾並建立 ZIP</button>
+      <details><summary>傳送文字或網址</summary>
+        <label>內容 <textarea id="message-content" rows="3"></textarea></label>
+        <button id="stage-message" type="button">加入為 UTF-8 文字檔</button>
+      </details>
+      <div id="selected-files" class="grid"></div>
+      <form id="send-form">
+        <label>檔名 <input id="send-file" placeholder="demo.txt"></label>
+        <label>目標 <select id="send-endpoint"></select></label>
+        <button type="submit">發送</button>
+      </form>
+      <p id="send-result" class="hint" role="status"></p>
+      <button id="system-share" hidden>系統分享</button>
+      <form id="share-form">
+        <h3>建立瀏覽器分享連結</h3>
+        <label>選擇已匯入的單一檔案 <select id="share-source" required></select></label>
+        <button type="submit">建立連結</button>
+      </form>
+      <div id="share-result"></div>
+    </div>
+    <div class="card">
+      <h2>佇列與進度</h2>
+      <div id="transfers"></div>
+      <h3>等待同意</h3>
+      <div id="consent-feedback" role="status"></div><div id="consents"></div>
+    </div>
+  </div>
+</section>
+
+<section id="tab-devices" class="tab-panel hidden">
+  <div class="card">
+    <h2>附近裝置</h2>
+    <button id="rescan">重新探索</button>
+    <p id="discovery-feedback" class="hint" role="status" hidden></p>
+    <div id="peers" aria-busy="true"><p class="hint">正在載入裝置…</p></div>
+    <p class="hint">SEEN 只是無線電線索，不等於可接收。只有實際探測過的 endpoint 才能發送。</p>
+  </div>
+  <div class="card">
+    <h2>Quick Share（選配 / GPL-3.0）</h2>
+    <p class="hint">只有包含 quickshare feature 的建置才會啟動引擎；未啟動時不會顯示為可直接發送。</p>
+    <button id="qs-start">啟動引擎</button>
+    <button id="qs-stop">停止引擎</button>
+    <div id="qs-status"></div>
+  </div>
+  <div class="card">
+    <h2>手動連線</h2>
+    <form id="manual-form">
+      <label>IP <input id="manual-ip" placeholder="192.168.1.20" required></label>
+      <label>連接埠 <input id="manual-port" type="number" value="53317" required></label>
+      <label>通訊協定 <select id="manual-proto"><option>LocalSend</option></select></label>
+      <button type="submit">加入 target</button>
+    </form>
+    <p id="manual-result" class="hint"></p>
+  </div>
+</section>
+
+<section id="tab-guest" class="tab-panel hidden">
+  <div class="card">
+    <h2>免安裝分享</h2>
+    <p class="hint">明文 LAN HTTP，請只用於可信網路；不宣稱端到端加密。</p>
+    <button id="create-invite">建立上傳邀請</button>
+    <button id="stop-guest">停止分享</button>
+    <div id="guest-link"></div>
+    <div id="guest-qr"></div>
+    <details id="guest-hotspot" hidden>
+      <summary>使用 Linux Wi-Fi 熱點</summary>
+      <form id="hotspot-form">
+        <label>Wi-Fi 介面 <select id="hotspot-interface" required></select></label>
+        <label>
+          <input id="hotspot-consent" type="checkbox" required>
+          允許暫時切換此介面的 Wi-Fi。系統可能將現有網路連線分享給加入者。
+        </label>
+        <button id="hotspot-start" type="submit" disabled>開啟熱點與上傳邀請</button>
+      </form>
+      <div id="hotspot-credentials"></div>
+      <p id="hotspot-state" class="hint" role="status"></p>
+    </details>
+  </div>
+</section>
+
+<section id="tab-history" class="tab-panel hidden">
+  <div class="card"><h2>傳輸記錄</h2><div id="history"></div></div>
+</section>
+
+<section id="tab-settings" class="tab-panel hidden">
+  <div class="card">
+    <h2>診斷</h2>
+    <form id="settings-form">
+      <label>裝置名稱 <input id="setting-name" required aria-describedby="setting-name-hint"></label>
+      <p id="setting-name-hint" class="hint">重新啟動 DropBridge 後，LocalSend 會使用新的裝置名稱。</p>
+      <label>接收目錄 <input id="setting-receive"></label>
+      <label>主題 <select id="setting-theme"><option value="system">系統</option><option value="light">淺色</option><option value="dark">深色</option></select></label>
+      <label>語言 <select id="setting-language"><option value="zh-TW">繁體中文</option><option value="en">English</option></select></label>
+      <label>Guest 網路介面 <select id="setting-interface"></select></label>
+      <label>可見秒數 <input id="setting-visible" type="number" min="60" max="86400"></label>
+      <button type="submit">儲存設定</button>
+    </form>
+    <div id="settings"></div>
+    <button id="shutdown" hidden>結束 DropBridge</button>
+    <details><summary>進階 JSON 診斷</summary><pre id="status"></pre></details>
+  </div>
+</section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

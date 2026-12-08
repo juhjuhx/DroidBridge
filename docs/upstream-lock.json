@@ -1,0 +1,109 @@
+{
+  "schema": "dropbridge-upstream-lock/1",
+  "retrieval_date": "2026-11-25",
+  "policy": "Exact commit pinned; mutable main never used as evidence. Clones are shallow (--depth 1); HEAD recorded below. No source copied into product code without matching license and NOTICE.",
+  "components": [
+    {
+      "id": "U01",
+      "name": "multidrop",
+      "repo_url": "https://github.com/digitaldanis/multidrop",
+      "selected_commit": "60119f5d32ae2c68ca755c04776e0d62b6a43489",
+      "license_spdx": "GPL-3.0-or-later",
+      "license_file": "third_party/multidrop/LICENSE",
+      "license_file_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "use": "Behavior/architecture oracle only (multi-adapter daemon, loopback token API, static WebUI). No code imported.",
+      "status": "LOCKED",
+      "evidence": "docs/02_RESEARCH/UPSTREAM_DECISIONS.md"
+    },
+    {
+      "id": "U02",
+      "name": "kvakk",
+      "repo_url": "https://github.com/folknor/kvakk",
+      "selected_commit": "afa07fd9d106d50a2b555312308b1a43ea2eb06a",
+      "license_spdx": "AGPL-3.0-only",
+      "license_file": "third_party/kvakk/LICENSE",
+      "license_file_sha256": "a67b992d96a3efcec5dfbf5e9ad49a909d5f6e9abd9c03fcac456acd6e571693",
+      "use": "Gate U-A core-extraction PoC only. Manifest: eframe 0.36.2 + rfd 0.17 direct deps; src/rqs/lib.rs, src/rqs/localsend/. Auto-accept behavior documented in its AGENTS.md (external data, not product behavior).",
+      "status": "LOCKED",
+      "note": "AGPL-3.0 accepted only if chosen by ADR; always-visible/autoaccept must be removed."
+    },
+    {
+      "id": "U03",
+      "name": "localsend",
+      "repo_url": "https://github.com/localsend/localsend",
+      "selected_commit": "44f48f18a5503c43873570ff489d27ff1983e198",
+      "license_spdx": "Apache-2.0",
+      "license_file": "third_party/localsend/LICENSE",
+      "license_file_sha256": "38514afa30358fc21ef37551f3119b27d820427ece3c6f0ae014c7e47338c087",
+      "use": "Preferred LocalSend baseline: packages/core (crate 'localsend'), Apache-2.0, feature gated (default=[]; use --features full for tests). No auto_accept in core; consent via decision_tx.",
+      "status": "LOCKED"
+    },
+    {
+      "id": "U04",
+      "name": "open-quickshare",
+      "repo_url": "https://github.com/ignotusbucius/open-quickshare",
+      "selected_commit": "5726d3fe51f98659d987e87d47a4a46a0d9e20d1",
+      "license_spdx": "GPL-3.0-only",
+      "license_file": "third_party/open-quickshare/LICENSE",
+      "license_file_sha256": "a67b992d96a3efcec5dfbf5e9ad49a909d5f6e9abd9c03fcac456acd6e571693",
+      "use": "Gate U-B Quick Share library candidate: core_lib crate rqs_lib 0.11.5, edition 2024.",
+      "dependency_git_pins": [
+        "mdns-sd git=https://github.com/Martichou/mdns-sd branch=unsolicited",
+        "sys_metrics git=https://github.com/Martichou/sys_metrics"
+      ],
+      "status": "LOCKED",
+      "note": "Global configuration/singleton states require isolation; optional GPL-3.0 feature only."
+    },
+    {
+      "id": "U06",
+      "name": "owly",
+      "repo_url": "https://github.com/t4t5/owly",
+      "selected_commit": "658980a647696bdc45ac92e106f83fd9234517fe",
+      "license_spdx": "MIT",
+      "license_file": "third_party/owly/LICENSE",
+      "license_file_sha256": "edeedf78a978ef0b2b63e5ac00345947b20a4828ee1bbfbc5770b955bfca588e",
+      "use": "Linux AirDrop radio daemon / D-Bus lease reference; hardware-dependent (MT7925 shared, Intel exclusive conditional).",
+      "status": "LOCKED"
+    },
+    {
+      "id": "U11a",
+      "name": "nearby-sharing-android",
+      "repo_url": "https://github.com/nearby-sharing/android",
+      "selected_commit": "f23e7e4ea158b4caa03c4abb39afc6976b8e6291",
+      "license_spdx": "GPL-3.0-only",
+      "license_file": "third_party/nearby-sharing-android/LICENSE.md",
+      "license_file_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "use": "NearShare (.NET 9) reference only; not in default product dependency graph.",
+      "status": "LOCKED"
+    },
+    {
+      "id": "U11b",
+      "name": "nearby-sharing-linux",
+      "repo_url": "https://github.com/nearby-sharing/linux",
+      "selected_commit": "5ee6b5cc0eb37f1569e2738db300260500cdaf8d",
+      "license_spdx": "GPL-3.0-only",
+      "license_file": "third_party/nearby-sharing-linux/LICENSE.txt",
+      "license_file_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "use": "NearShare Linux (.NET 10 WIP) reference only; not in default product dependency graph.",
+      "status": "LOCKED"
+    },
+    {
+      "id": "zip-rs",
+      "name": "zip",
+      "repo_url": "https://github.com/zip-rs/zip2",
+      "selected_commit": "14ded2960736eac53da02675114679892cf686b3",
+      "version": "9.9.0",
+      "license_spdx": "MIT",
+      "license_file": "docs/licenses/zip-9.9.0-LICENSE.txt",
+      "license_file_sha256": "58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79",
+      "use": "桌面資料夾打包。Stored 串流 ZIP，停用所有選配壓縮。",
+      "status": "LOCKED",
+      "evidence": "docs/02_RESEARCH/UPSTREAM_DECISIONS.md"
+    }
+  ],
+  "gaps": [
+    "U05 rquickshare/NearDrop, U07 LocalDrop, U08 Bada, U09 CrossDrop, U10 KlarDrop, U12-U18 remain DOC-level only this turn; no commit frozen.",
+    "No exact upstream commit freeze was performed by the R02 research turn; this lock is the first actual freeze.",
+    "U04 git dependencies are branch-based upstream; their commits must be pinned before any production build."
+  ]
+}

@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+DATA="$HOME/Library/Application Support/DropBridge/runtime"
+URL_FILE="$DATA/management-url.txt"
+mkdir -p "$DATA"
+chmod 700 "$DATA"
+umask 077
+ready() {
+  [ -s "$URL_FILE" ] || return 1
+  URL=$(cat "$URL_FILE")
+  case "$URL" in 'http://127.0.0.1:'*'/#token='*) ;; *) return 1 ;; esac
+  PORT=${URL#http://127.0.0.1:}
+  PORT=${PORT%%/*}
+  case "$PORT" in ''|*[!0-9]*) return 1 ;; esac
+  [ "${#PORT}" -le 5 ] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || return 1
+  TOKEN=${URL##*#token=}
+  case "$TOKEN" in ''|*[!0-9a-fA-F]*) return 1 ;; esac
+  [ ${#TOKEN} -eq 32 ] || return 1
+  [ "$URL" = "http://127.0.0.1:$PORT/#token=$TOKEN" ] || return 1
+  /usr/bin/curl --noproxy '*' -fsS --max-time 1 -H "X-DropBridge-Token: $TOKEN" "http://127.0.0.1:$PORT/api/ready" >/dev/null 2>&1
+}
+if ready; then /usr/bin/open "$URL"; exit 0; fi
+LOCK="$DATA/.launcher-lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  i=0; while [ $i -lt 100 ]; do if ready; then /usr/bin/open "$URL"; exit 0; fi; sleep .1; i=$((i+1)); done
+  if [ -s "$LOCK/pid" ] && kill -0 "$(cat "$LOCK/pid")" 2>/dev/null; then exit 1; fi
+  rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null || exit 1; mkdir "$LOCK" || exit 1
+fi
+printf '%s\n' "$$" > "$LOCK/pid"
+PID=''
+cleanup() { [ -z "$PID" ] || kill "$PID" 2>/dev/null || true; rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null || true; }
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+rm -f "$URL_FILE"
+"$HERE/bridge-daemon" serve --port 0 & PID=$!
+i=0
+while [ $i -lt 150 ]; do
+  kill -0 "$PID" 2>/dev/null || break
+  if ready; then /usr/bin/open "$URL"; wait "$PID"; exit $?; fi
+  sleep .1; i=$((i+1))
+done
+/usr/bin/osascript -e 'display alert "DropBridge 無法啟動" message "本機管理服務未能啟動。"' >/dev/null 2>&1 || true
+exit 1

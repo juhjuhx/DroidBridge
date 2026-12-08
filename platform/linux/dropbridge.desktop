@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=DropBridge
+Comment=Local peer-to-peer file sharing
+Exec=start-dropbridge.sh
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=share;transfer;localsend;
