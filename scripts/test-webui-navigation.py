@@ -40,6 +40,22 @@ def verify(page, address, width, screenshots):
     page.goto(address, wait_until="domcontentloaded")
     expect(page.locator("#connection")).to_have_text("connected")
     expect(page.locator("#peers")).not_to_have_attribute("aria-busy", "true")
+
+    file_action = page.get_by_role("button", name="選擇或拖入檔案（可多選）")
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        contrast = file_action.evaluate(r"""element => {
+            const luminance = color => {
+                const rgb = color.match(/\d+/g).slice(0, 3).map(value => Number(value) / 255);
+                const [r, g, b] = rgb.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            };
+            const style = getComputedStyle(element);
+            const levels = [luminance(style.color), luminance(style.backgroundColor)];
+            return (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05);
+        }""")
+        assert contrast >= 4.5, (scheme, contrast)
+    page.emulate_media(color_scheme="light")
     for selector, text in [("#transfers", "目前沒有傳輸工作。"), ("#consents", "目前沒有待同意的請求。"),
                            ("#history", "目前沒有傳輸記錄。")]:
         expect(page.locator(selector)).to_have_text(text)
