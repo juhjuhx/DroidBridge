@@ -1,0 +1,107 @@
+name: iOS build and Simulator smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'platform/ios/**'
+      - 'scripts/**'
+      - 'web/**'
+      - 'third_party/**'
+      - '.cargo/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check product source and Apple SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f Cargo.toml
+          test -f Cargo.lock
+          test -f scripts/build-ios.sh
+          test -f scripts/source_sha.py
+          test -f platform/ios/project.yml
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+          rustup show
+          rustc -Vv
+          cargo -V
+          if ! command -v xcodegen >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          xcodegen --version
+          echo "DROPBRIDGE_OUTPUT_DIR=$RUNNER_TEMP/ios-delivery" >> "$GITHUB_ENV"
+      - name: Build device and Simulator applications
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$DROPBRIDGE_OUTPUT_DIR"
+          git rev-parse HEAD > "$DROPBRIDGE_OUTPUT_DIR/GIT_COMMIT.txt"
+          python3 scripts/source_sha.py --print-only > "$DROPBRIDGE_OUTPUT_DIR/SOURCE_TREE_SHA256.txt"
+          sh scripts/build-ios.sh both app
+          test "$(python3 scripts/source_sha.py --print-only)" = "$(cat "$DROPBRIDGE_OUTPUT_DIR/SOURCE_TREE_SHA256.txt")"
+          test -s "$DROPBRIDGE_OUTPUT_DIR/DropBridge.xcframework.zip"
+          test -s "$DROPBRIDGE_OUTPUT_DIR/DropBridge-iphoneos-unsigned.app.zip"
+          test -s "$DROPBRIDGE_OUTPUT_DIR/DropBridge-iphonesimulator-unsigned.app.zip"
+      - name: Install and launch the actual Simulator artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$DROPBRIDGE_OUTPUT_DIR"
+          work="$(mktemp -d "$RUNNER_TEMP/ios-smoke.XXXXXX")"
+          udid="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; a=[x for k,v in d.items() if "iOS" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")]; print(next((x["udid"] for x in a if x["state"]=="Booted"), a[0]["udid"] if a else ""))')"
+          test -n "$udid"
+          trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          xcrun simctl bootstatus "$udid" -b
+          ditto -x -k "$out/DropBridge-iphonesimulator-unsigned.app.zip" "$work"
+          app="$work/DropBridge.app"
+          test -d "$app"
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")"
+          file "$app/$executable" | tee "$out/SIMULATOR_EXECUTABLE.txt"
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl launch --terminate-running-process "$udid" "$bundle" | tee "$out/SIMULATOR_LAUNCH.txt"
+          pid="$(awk 'END{print $NF}' "$out/SIMULATOR_LAUNCH.txt")"
+          [[ "$pid" =~ ^[0-9]+$ ]]
+          sleep 5
+          ps -p "$pid" -o pid=,comm= | tee "$out/SIMULATOR_PROCESS.txt"
+          test -s "$out/SIMULATOR_PROCESS.txt"
+          xcrun simctl io "$udid" screenshot "$out/SIMULATOR.png"
+          xcrun simctl terminate "$udid" "$bundle"
+      - name: Verify and label archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$DROPBRIDGE_OUTPUT_DIR"
+          for archive in ./*.zip; do unzip -t "$archive"; done
+          printf '%s\n' 'Simulator launch smoke tested; iPhoneOS app unsigned, not installable as-is.' > ARTIFACT_STATUS.txt
+          shasum -a 256 ./*.zip > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DroidBridge-iOS-${{ github.sha }}
+          path: ${{ runner.temp }}/ios-delivery/
+          if-no-files-found: error
+          retention-days: 14
