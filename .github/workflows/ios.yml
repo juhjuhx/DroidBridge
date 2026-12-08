@@ -74,62 +74,54 @@ jobs:
           test -s "$DROPBRIDGE_OUTPUT_DIR/DropBridge.xcframework.zip"
           test -s "$DROPBRIDGE_OUTPUT_DIR/DropBridge-iphoneos-unsigned.app.zip"
           test -s "$DROPBRIDGE_OUTPUT_DIR/DropBridge-iphonesimulator-unsigned.app.zip"
-      - name: Install and launch the actual Simulator artifact
+      - name: Verify Simulator runtime, window and WebKit viewport
         shell: bash
-        run: |
-          set -euo pipefail
-          out="$DROPBRIDGE_OUTPUT_DIR"
-          work="$(mktemp -d "$RUNNER_TEMP/ios-smoke.XXXXXX")"
-          udid="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; a=[x for k,v in d.items() if "iOS" in k for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")]; print(next((x["udid"] for x in a if x["state"]=="Booted"), a[0]["udid"] if a else ""))')"
-          test -n "$udid"
-          trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
-          xcrun simctl bootstatus "$udid" -b
-          ditto -x -k "$out/DropBridge-iphonesimulator-unsigned.app.zip" "$work"
-          app="$work/DropBridge.app"
-          test -d "$app"
-          bundle="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
-          executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")"
-          file "$app/$executable" | tee "$out/SIMULATOR_EXECUTABLE.txt"
-          xcrun simctl install "$udid" "$app"
-          xcrun simctl launch --terminate-running-process "$udid" "$bundle" | tee "$out/SIMULATOR_LAUNCH.txt"
-          pid="$(awk 'END{print $NF}' "$out/SIMULATOR_LAUNCH.txt")"
-          [[ "$pid" =~ ^[0-9]+$ ]]
-          sleep 5
-          ps -p "$pid" -o pid=,comm= | tee "$out/SIMULATOR_PROCESS.txt"
-          test -s "$out/SIMULATOR_PROCESS.txt"
-          for attempt in $(seq 1 15); do
-            ports=$(lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN -Fn | sed -nE 's/^n127\.0\.0\.1:([0-9]+)$/\1/p') || ports=''
-            for port in $ports; do
-              base="http://127.0.0.1:$port"
-              if curl --noproxy '*' --max-time 2 -fsS "$base/" -o "$work/runtime.html" &&
-                 grep -Fq '<title>DropBridge</title>' "$work/runtime.html"; then
-                status=$(curl --noproxy '*' --max-time 2 -sS -o /dev/null -w '%{http_code}' "$base/api/ready")
-                test "$status" = 401
-                printf '%s\n' 'Embedded Rust served the management page and rejected unauthenticated readiness.' > "$out/SIMULATOR_RUNTIME.txt"
-                break 2
-              fi
-            done
-            sleep 1
-          done
-          test -s "$out/SIMULATOR_RUNTIME.txt"
-          xcrun simctl io "$udid" screenshot "$out/SIMULATOR.png"
-          xcrun simctl terminate "$udid" "$bundle"
+        run: bash scripts/test-ios-simulator.sh "$DROPBRIDGE_OUTPUT_DIR"
+      - name: Preserve Simulator evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DroidBridge-iOS-diagnostics-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ios-delivery/*SIMULATOR*.png
+            ${{ runner.temp }}/ios-delivery/*SIMULATOR*.json
+            ${{ runner.temp }}/ios-delivery/*BASELINE*.png
+            ${{ runner.temp }}/ios-delivery/*BASELINE*.json
+            ${{ runner.temp }}/ios-delivery/*-measurement.txt
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Verify and label archives
         shell: bash
         run: |
           set -euo pipefail
           out="$DROPBRIDGE_OUTPUT_DIR"
-          for archive in "$out"/*.zip; do unzip -t "$archive"; done
+          for archive in "$out"/*.zip "$out"/*.ipa; do unzip -t "$archive"; done
+          python3 - "$out" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          from zipfile import ZipFile
+
+          root = Path(sys.argv[1])
+          with ZipFile(root / "DropBridge-iphoneos-unsigned.app.zip") as app, \
+               ZipFile(root / "DropBridge-iphoneos-unsigned.ipa") as ipa:
+              for file in ("DropBridge", "Info.plist"):
+                  assert ipa.read(f"Payload/DropBridge.app/{file}") == app.read(f"DropBridge.app/{file}")
+              assert "Payload/DropBridge.app/embedded.mobileprovision" not in ipa.namelist()
+              assert "Payload/DropBridge.app/_CodeSignature/CodeResources" not in ipa.namelist()
+          PYTHON
           python3 scripts/ci-receipt.py "$out" iOS-device-and-arm64-simulator \
-            'Unsigned device app; not installable as-is. Simulator app installed and launched.' \
-            'Actual Simulator launch, screenshot, embedded loopback server and unauthenticated API check' \
+            'Unsigned device app and IPA packaging; no installable iPhoneOS signature. Simulator launched.' \
+            'Simulator full-window and CSS viewport in portrait and landscape, launch-screen control, accessibility content size and embedded loopback' \
             DropBridge.xcframework.zip DropBridge-iphoneos-unsigned.app.zip \
-            DropBridge-iphonesimulator-unsigned.app.zip SIMULATOR.png
+            DropBridge-iphonesimulator-unsigned.app.zip DropBridge-iphoneos-unsigned.ipa \
+            SIMULATOR.png SIMULATOR.json SIMULATOR_LANDSCAPE.png SIMULATOR_LANDSCAPE.json \
+            IOS_BASELINE.png IOS_BASELINE.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: DroidBridge-iOS-${{ github.sha }}
           path: |
             ${{ runner.temp }}/ios-delivery/*.zip
+            ${{ runner.temp }}/ios-delivery/*.ipa
             ${{ runner.temp }}/ios-delivery/*.txt
             ${{ runner.temp }}/ios-delivery/*.json
             ${{ runner.temp }}/ios-delivery/*.png

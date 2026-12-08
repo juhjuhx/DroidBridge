@@ -23,6 +23,12 @@ struct DropBridgeView: UIViewRepresentable {
         let runtime: DropBridgeRuntime
         init(runtime: DropBridgeRuntime) { self.runtime = runtime }
 
+        #if DEBUG && targetEnvironment(simulator)
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            SimulatorGeometry.capture(webView)
+        }
+        #endif
+
         func webView(_ webView: WKWebView,
                      decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

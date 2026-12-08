@@ -65,4 +65,9 @@ for sdk in $SDKS; do
   test -x "$app/DropBridge"
   file "$app/DropBridge"
   ditto -c -k --keepParent "$app" "$OUT/DropBridge-$sdk-unsigned.app.zip"
+  if [ "$sdk" = iphoneos ]; then
+    mkdir -p "$scratch/ipa/Payload"
+    ditto "$app" "$scratch/ipa/Payload/DropBridge.app"
+    ditto -c -k "$scratch/ipa" "$OUT/DropBridge-iphoneos-unsigned.ipa"
+  fi
 done
