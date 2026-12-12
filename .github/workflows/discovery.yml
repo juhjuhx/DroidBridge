@@ -18,3 +18,9 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal
           sh scripts/fetch-upstream.sh
           cargo test --locked -p bridge-core -p bridge-adapters -p bridge-daemon --lib -- mdns discovery_lifecycle_tests registry::
+      - name: Verify pinned AirDrop codec and receive path
+        run: |
+          set -euo pipefail
+          cargo tree --locked -p bridge-adapters --features airdrop -i owly-airdrop
+          cargo tree --locked -p bridge-adapters --edges normal --features airdrop | grep -A7 owly-airdrop
+          cargo test --locked -p bridge-adapters --features airdrop --lib airdrop::

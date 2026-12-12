@@ -1,6 +1,8 @@
 //! Protocol adapters. Every adapter reports capabilities honestly and never
 //! auto-accepts a transfer.
 
+#[cfg(feature = "airdrop")]
+pub mod airdrop;
 pub mod ble;
 pub mod cdp;
 pub mod discovery;

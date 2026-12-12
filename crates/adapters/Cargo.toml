@@ -5,6 +5,7 @@ version.workspace = true
 
 [features]
 default = []
+airdrop = ["dep:owly-airdrop"]
 # Optional Object Push Profile transport; no Bluetooth stack is required to
 # build the default product.
 obex = ["dep:obex-protocol"]
@@ -15,6 +16,7 @@ owly-probe = ["dep:zbus"]
 quickshare = ["dep:rqs_lib"]
 
 [dependencies]
+owly-airdrop = { git = "https://github.com/juhjuhx/owly", rev = "9d4b0fe23ba0625922eb500115093a0d738da749", version = "=0.5.0", optional = true, default-features = false }
 bridge-core = { path = "../core" }
 bridge-platform = { path = "../platform" }
 if-addrs = "0.15"
