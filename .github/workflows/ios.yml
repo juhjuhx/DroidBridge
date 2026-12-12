@@ -69,7 +69,9 @@ jobs:
           mkdir -p "$DROPBRIDGE_OUTPUT_DIR"
           git rev-parse HEAD > "$DROPBRIDGE_OUTPUT_DIR/GIT_COMMIT.txt"
           python3 scripts/source_sha.py --print-only > "$DROPBRIDGE_OUTPUT_DIR/SOURCE_TREE_SHA256.txt"
-          sh scripts/build-ios.sh both app
+          CC_ENABLE_DEBUG_OUTPUT=1 sh scripts/build-ios.sh both app 2>&1 | tee "$RUNNER_TEMP/ios-build.log"
+          if grep -Ei 'built for newer iOS|built for .*newer.*than being linked' "$RUNNER_TEMP/ios-build.log"; then exit 1; fi
+          python3 scripts/verify-ios-minimum.py "$DROPBRIDGE_OUTPUT_DIR" | tee "$DROPBRIDGE_OUTPUT_DIR/IOS_MINIMUM.txt"
           test "$(python3 scripts/source_sha.py --print-only)" = "$(cat "$DROPBRIDGE_OUTPUT_DIR/SOURCE_TREE_SHA256.txt")"
           test -s "$DROPBRIDGE_OUTPUT_DIR/DropBridge.xcframework.zip"
           test -s "$DROPBRIDGE_OUTPUT_DIR/DropBridge-iphoneos-unsigned.app.zip"
@@ -115,7 +117,7 @@ jobs:
             DropBridge.xcframework.zip DropBridge-iphoneos-unsigned.app.zip \
             DropBridge-iphonesimulator-unsigned.app.zip DropBridge-iphoneos-unsigned.ipa \
             SIMULATOR.png SIMULATOR.json SIMULATOR_LANDSCAPE.png SIMULATOR_LANDSCAPE.json \
-            IOS_BASELINE.png IOS_BASELINE.json
+            IOS_BASELINE.png IOS_BASELINE.json IOS_MINIMUM.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: DroidBridge-iOS-${{ github.sha }}

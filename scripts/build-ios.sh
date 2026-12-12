@@ -9,6 +9,10 @@ MODE=${1:-auto}
 STAGE=${2:-app}
 case "$MODE" in auto|device|simulator|both) ;; *) echo "usage: $0 [auto|device|simulator|both] [lib|framework|app]" >&2; exit 2;; esac
 case "$STAGE" in lib|framework|app) ;; *) echo "invalid stage: $STAGE" >&2; exit 2;; esac
+# Keep rustc, cc-rs assembly and the generated Xcode project on one minimum.
+IPHONEOS_DEPLOYMENT_TARGET=$(awk -F '"' '/^    iOS: / {print $2}' platform/ios/project.yml)
+[ "$IPHONEOS_DEPLOYMENT_TARGET" = 16.0 ] || { echo 'Expected iOS 16.0' >&2; exit 1; }
+export IPHONEOS_DEPLOYMENT_TARGET
 SDKS=''
 for sdk in iphoneos iphonesimulator; do
   case "$MODE/$sdk" in device/iphonesimulator|simulator/iphoneos) continue;; esac
@@ -31,7 +35,11 @@ for sdk in $SDKS; do
     iphonesimulator) case "$SIMULATOR_ARCH" in arm64) target=aarch64-apple-ios-sim;; x86_64) target=x86_64-apple-ios;; *) exit 2;; esac;;
   esac
   rustup target add "$target"
-  cargo build -p dropbridge-mobile --lib --release --locked --target "$target"
+  sdk_path=$(xcrun --sdk "$sdk" --show-sdk-path)
+  minimum=$(rustc --target "$target" --print deployment-target)
+  echo "$target $minimum SDKROOT=$sdk_path"
+  [ "$minimum" = "IPHONEOS_DEPLOYMENT_TARGET=$IPHONEOS_DEPLOYMENT_TARGET" ] || exit 1
+  SDKROOT="$sdk_path" cargo build -p dropbridge-mobile --lib --release --locked --target "$target"
   slice="$OUT/$target"
   mkdir -p "$slice"
   cp "$CARGO_TARGET_DIR/$target/release/libdropbridge_mobile.a" "$slice/"
