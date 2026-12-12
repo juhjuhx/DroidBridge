@@ -195,12 +195,20 @@ def main():
         assert "Status: ok" in shell("am", "start", "-W", "-n", ACTIVITY)
         assert request(management + "/api/ready", headers=headers)[0] == 200
     print(f"JNI and WebView on API {android} {abi}; background runtime, Guest {DIGEST} and cancellation passed", flush=True)
+    previous = 1
+    if old := os.environ.get("PREVIOUS_APK"):
+        assert b"Success" in adb("install", "-r", old, timeout=90)
+        previous = version_code()
+        assert 1 < previous < args.expected_version
+        with launch() as (_, _):
+            assert read_received(FIXTURE) == PAYLOAD
+        print(f"Previous Preview {previous} retained Guest SHA256 {DIGEST}", flush=True)
     assert b"Success" in adb("install", "-r", str(args.output / "DropBridge-x64-debug.apk"), timeout=90)
     assert version_code() == args.expected_version > 1
     try:
         with launch() as (_, _):
             assert read_received(FIXTURE) == PAYLOAD
-            print(f"Same-signer version 1 → {args.expected_version} upgraded in place and retained the received file", flush=True)
+            print(f"Same-signer version {previous} → {args.expected_version} upgraded in place and retained the received file", flush=True)
             exercise_system_ui(args.output)
             (args.output / "ANDROID_SIMULATOR.png").write_bytes(adb("exec-out", "screencap", "-p"))
     except Exception:

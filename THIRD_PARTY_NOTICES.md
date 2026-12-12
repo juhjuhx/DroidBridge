@@ -8,6 +8,7 @@ This file lists dependencies whose source or design was inspected. Product code 
 | kvakk | folknor/kvakk @ afa07fd9d106d50a2b555312308b1a43ea2eb06a | AGPL-3.0-only | Gate U-A PoC only; no code imported |
 | LocalSend | localsend/localsend @ 44f48f18a5503c43873570ff489d27ff1983e198 | Apache-2.0 | Preferred Rust core baseline (packages/core) |
 | open-quickshare | ignotusbucius/open-quickshare @ 5726d3fe51f98659d987e87d47a4a46a0d9e20d1 | GPL-3.0-only | Optional Quick Share adapter (rqs_lib) |
+| Owly AirDrop | juhjuhx/owly @ 9d4b0fe23ba0625922eb500115093a0d738da749 | [MIT](docs/licenses/Owly-MIT.txt) | Opt-in sans-I/O codec only. See [dependency licenses](docs/owly-airdrop-integration.md). |
 | Owly | t4t5/owly @ 658980a647696bdc45ac92e106f83fd9234517fe | MIT | Linux radio/D-Bus design reference |
 | Nearby Sharing Android | nearby-sharing/android @ f23e7e4ea158b4caa03c4abb39afc6976b8e6291 | GPL-3.0-only | NearShare reference only |
 | Nearby Sharing Linux | nearby-sharing/linux @ 5ee6b5cc0eb37f1569e2738db300260500cdaf8d | GPL-3.0-only | NearShare reference only |

@@ -8,6 +8,10 @@ on:
         type: choice
         options: [all, android, android-emulator]
         default: all
+      previous_android_run:
+        description: Optional successful main QA run for cross-Preview x86_64 upgrade
+        required: false
+        type: string
   push:
     branches: ['cloud-qa/**']
     paths:
@@ -221,6 +225,9 @@ jobs:
           retention-days: 14
 
   android-emulator:
+    permissions:
+      actions: read
+      contents: read
     environment: ${{ github.ref == 'refs/heads/main' && 'android-qa' || 'android-ephemeral' }}
     env:
       SIGNING: ${{ github.ref == 'refs/heads/main' && 'fixed DroidBridge QA certificate' || 'ephemeral CI debug certificate' }}
@@ -268,6 +275,26 @@ jobs:
             grep -Eq '^[0-9a-f]{64}$' "$out/SIGNER-$role.txt"
           done
           cmp "$out/SIGNER-upgrade-baseline.txt" "$out/SIGNER-debug.txt"
+      - name: Verify previous signed main APK before in-place migration
+        if: inputs.previous_android_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous_android_run }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$PREVIOUS" =~ ^[0-9]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS")
+          jq -e '.head_branch=="main" and .conclusion=="success" and .event=="workflow_dispatch" and .path==".github/workflows/qa-platforms.yml"' <<< "$run"
+          commit=$(jq -r .head_sha <<< "$run")
+          old="$RUNNER_TEMP/previous"
+          gh run download "$PREVIOUS" -n "DroidBridge-Android-Emulator-$commit" -D "$old"
+          apk="$old/DropBridge-x64-debug.apk"
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          jq -e --arg sha "$sha" --arg commit "$commit" '.commit==$commit and any(.artifacts[]; .file=="DropBridge-x64-debug.apk" and .sha256==$sha)' "$old/ARTIFACT_PROVENANCE.json"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | cmp - "$RUNNER_TEMP/android-emulator-delivery/SIGNER-debug.txt"
+          echo "Previous run $PREVIOUS commit $commit APK SHA256 $sha"
+          echo "PREVIOUS_APK=$apk" >> "$GITHUB_ENV"
       - name: Test installed APKs and upgrade on Android API 35
         run: |
           set -euo pipefail

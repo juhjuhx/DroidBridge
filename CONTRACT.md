@@ -108,6 +108,8 @@ flowchart LR
 
 ## mDNS 設備探索
 
+- 介面變動或喚醒時，Runtime 先停止原有 DNS-SD 瀏覽，再撤銷該世代的 RESOLVED 提示，保留手動與獨立引擎的端點。停止未確認時回報 mdns_failed，避免啟動重疊的瀏覽程序。
+
 - Registry 的 mDNS 紀錄為 `RESOLVED`。已知服務的 goodbye 撤下同完整服務名稱、協定及提供者世代的位址。
 - 出現、有效撤下及重新解析由 `mdns_peers_changed` 請管理頁重讀 `/api/peers`。同一端點單純更新 TTL 時沿用清單。依據 [mDNS provider](crates/adapters/src/mdns.rs)。
 - 到期觀測由 Runtime 的既有網路輪詢及 `/api/peers` 回收。單次回收發出一個 `peers_expired` 事件，管理頁同步清掉失效選項。
