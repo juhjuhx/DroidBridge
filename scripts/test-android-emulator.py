@@ -88,6 +88,23 @@ def launch():
         yield management, headers
 
 
+def check_multicast_lifetime(management, headers):
+    pid = shell("pidof", PACKAGE)
+    def held(expected):
+        lines = shell("logcat", "-d", "--pid", pid, "-s", "DropBridgeDiscovery:I")
+        states = re.findall(r"foreground multicast held=(true|false)", lines)
+        return states and states[-1] == expected
+
+    until("foreground multicast acquisition", lambda: held("true"))
+    shell("input", "keyevent", "KEYCODE_HOME")
+    until("background multicast release", lambda: held("false"))
+    assert request(management + "/api/ready", headers=headers)[0] == 200
+    assert "Status: ok" in shell("am", "start", "-W", "-n", ACTIVITY)
+    until("foreground multicast reacquisition", lambda: held("true"))
+    assert request(management + "/api/ready", headers=headers)[0] == 200
+    print("Foreground multicast acquired, released and reacquired on the same runtime", flush=True)
+
+
 def ui():
     destination = "/data/local/tmp/dropbridge-qa-ui.xml"
     shell("rm", "-f", destination)
@@ -206,8 +223,9 @@ def main():
     assert b"Success" in adb("install", "-r", str(args.output / "DropBridge-x64-debug.apk"), timeout=90)
     assert version_code() == args.expected_version > 1
     try:
-        with launch() as (_, _):
+        with launch() as (management, headers):
             assert read_received(FIXTURE) == PAYLOAD
+            check_multicast_lifetime(management, headers)
             print(f"Same-signer version {previous} → {args.expected_version} upgraded in place and retained the received file", flush=True)
             exercise_system_ui(args.output)
             (args.output / "ANDROID_SIMULATOR.png").write_bytes(adb("exec-out", "screencap", "-p"))
