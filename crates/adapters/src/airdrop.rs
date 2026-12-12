@@ -1,6 +1,9 @@
 //! One file per accepted session. The caller supplies the authenticated stream,
 //! local consent and shutdown token. No listener or radio is created here.
+#[path = "airdrop_send.rs"]
+mod outbound;
 use bridge_core::{BridgeError, Consent, ReceivedFile, Spool, StorageGovernor};
+pub use outbound::{send_file, Reply};
 use owly_airdrop::proto::{
     messages::Offer,
     receiver::{Config, Connection, Event},
@@ -16,6 +19,7 @@ pub async fn receive_file<S, F, A>(
     storage: &StorageGovernor,
     cancel: &CancellationToken,
     consent: F,
+    mut progress: impl FnMut(u64),
 ) -> Result<ReceivedFile, BridgeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -106,6 +110,7 @@ where
                         .await?;
                     total += bytes.len() as u64;
                     digest.update(bytes);
+                    progress(total);
                 }
                 Event::EndFile if staged.is_some() && !ended => ended = true,
                 Event::UploadComplete if ended => {
@@ -215,6 +220,7 @@ mod tests {
                 assert_eq!(size, declared);
                 allow.then_some(Consent::LocalUser)
             },
+            |_| {},
         );
         let sender = async {
             let offer = Offer::Files(vec![AskFile {

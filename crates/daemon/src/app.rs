@@ -29,6 +29,9 @@ use std::sync::{Arc, Mutex};
 
 #[path = "guest_access.rs"]
 mod guest_access;
+#[cfg(feature = "airdrop")]
+#[path = "airdrop.rs"]
+mod airdrop;
 use std::time::{Duration, Instant};
 #[cfg(feature = "obex-bluez")]
 use tokio::io::AsyncReadExt;
@@ -311,6 +314,11 @@ impl TransferRuntime {
         let status = self.status.lock().unwrap();
         let mut view = json!(&*status);
         view["protocol"] = json!(self.protocol);
+        #[cfg(feature = "airdrop")]
+        if self.protocol == Protocol::AirDrop {
+            view["direction"] = json!("incoming");
+            view["canCancel"] = json!(status.state == "receiving");
+        }
         let elapsed = self.started_at.map_or(0.0, |t| t.elapsed().as_secs_f64());
         view["speedBytesPerSecond"] = json!(if elapsed > 0.0 { status.bytes as f64 / elapsed } else { 0.0 });
         view["remainingBytes"] = json!(status.size.saturating_sub(status.bytes));
@@ -333,6 +341,8 @@ pub struct App {
     pub receiver: Arc<Mutex<Option<LocalSendReceiver>>>,
     pub discovery: Arc<Mutex<Option<Arc<LocalSendDiscovery>>>>,
     network_watch: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    #[cfg(feature = "airdrop")]
+    air_connections: Arc<Mutex<tokio_util::task::TaskTracker>>,
     pub mdns: Arc<Mutex<Option<MdnsProvider>>>,
     pub storage: Arc<StorageGovernor>,
     pub sources: Arc<bridge_core::SourceRegistry>,
@@ -391,6 +401,8 @@ impl App {
             receiver: Arc::new(Mutex::new(None)),
             discovery: Arc::new(Mutex::new(None)),
             network_watch: Arc::new(Mutex::new(None)),
+            #[cfg(feature = "airdrop")]
+            air_connections: Arc::new(Mutex::new(tokio_util::task::TaskTracker::new())),
             mdns: Arc::new(Mutex::new(None)),
             storage,
             sources: Arc::new(bridge_core::SourceRegistry::new()),
@@ -2199,6 +2211,8 @@ impl App {
         let mut status = job.status.lock().unwrap();
         match status.state.as_str() {
             "cancelled" | "cancelling" => return true,
+            #[cfg(feature = "airdrop")]
+            "receiving" if job.protocol == Protocol::AirDrop => {},
             "local_authorized" | "sending" => {},
             _ => return false,
         }
@@ -2244,6 +2258,12 @@ impl App {
     /// Stops accepting work before the mobile shell releases its executor.
     pub async fn stop_embedded(&self) {
         self.shutdown.cancel();
+        #[cfg(feature = "airdrop")]
+        {
+            let tasks = self.air_connections.lock().unwrap().clone();
+            tasks.close();
+            tasks.wait().await;
+        }
         drop(self.system_sharing.lock().await);
         let watch = self.network_watch.lock().unwrap().take();
         if let Some(watch) = watch {

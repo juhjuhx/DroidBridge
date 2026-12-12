@@ -5,6 +5,7 @@ version.workspace = true
 
 [features]
 default = []
+airdrop = ["bridge-adapters/airdrop", "tokio-util/rt"]
 # Linux BlueZ OBEX Object Push connector; off by default on macOS builds.
 obex-bluez = ["bridge-adapters/obex-bluez"]
 owly-probe = ["bridge-adapters/owly-probe"]
