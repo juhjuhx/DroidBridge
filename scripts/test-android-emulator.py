@@ -181,6 +181,7 @@ def version_code():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--expected-version", type=int, default=2)
     args = parser.parse_args()
     android = shell("getprop", "ro.build.version.sdk")
     abi = shell("getprop", "ro.product.cpu.abi")
@@ -195,11 +196,11 @@ def main():
         assert request(management + "/api/ready", headers=headers)[0] == 200
     print(f"JNI and WebView on API {android} {abi}; background runtime, Guest {DIGEST} and cancellation passed", flush=True)
     assert b"Success" in adb("install", "-r", str(args.output / "DropBridge-x64-debug.apk"), timeout=90)
-    assert version_code() == 2
+    assert version_code() == args.expected_version > 1
     try:
         with launch() as (_, _):
             assert read_received(FIXTURE) == PAYLOAD
-            print("Same-signer version 1 → 2 upgraded in place and retained the received file", flush=True)
+            print(f"Same-signer version 1 → {args.expected_version} upgraded in place and retained the received file", flush=True)
             exercise_system_ui(args.output)
             (args.output / "ANDROID_SIMULATOR.png").write_bytes(adb("exec-out", "screencap", "-p"))
     except Exception:

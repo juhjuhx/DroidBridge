@@ -13,6 +13,10 @@ def upgradeBaseline = providers.gradleProperty('dropbridgeUpgradeBaseline').isPr
 if (upgradeBaseline && nativeAbi != 'x86_64') {
     throw new GradleException('Upgrade fixtures require the x86_64 emulator ABI')
 }
+def previewCode = providers.environmentVariable('DROPBRIDGE_VERSION_CODE').orElse('2').get().toInteger()
+if (previewCode < 2 || previewCode > 2100000000) {
+    throw new GradleException('Invalid Android Preview versionCode')
+}
 def qaSigning = ['KEYSTORE', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD'].collectEntries { name ->
     [(name): System.getenv("DROPBRIDGE_QA_${name}")]
 }
@@ -31,7 +35,7 @@ android {
         applicationId 'com.dropbridge.app'
         minSdk 26
         targetSdk 35
-        versionCode(upgradeBaseline ? 1 : 2)
+        versionCode(upgradeBaseline ? 1 : previewCode)
         versionName '0.1.0'
         ndk { abiFilters(nativeAbi) }
     }
