@@ -184,15 +184,18 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/delivery"
           sh scripts/fetch-upstream.sh
+          export DROPBRIDGE_VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
           sh scripts/build-android.sh
           apk="$DROPBRIDGE_OUTPUT_DIR/DropBridge-arm64-debug.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.dropbridge.app' versionCode='$DROPBRIDGE_VERSION_CODE'" "$RUNNER_TEMP/badging.txt" | tee "$DROPBRIDGE_OUTPUT_DIR/ANDROID_VERSION.txt"
           unzip -t "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee "$DROPBRIDGE_OUTPUT_DIR/SIGNATURE.txt"
           grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$DROPBRIDGE_OUTPUT_DIR/SIGNATURE.txt"
           unzip -p "$apk" lib/arm64-v8a/libdropbridge_mobile.so > "$RUNNER_TEMP/libdropbridge_mobile.so"
           file "$RUNNER_TEMP/libdropbridge_mobile.so" | grep 'ELF 64-bit.*ARM aarch64'
           python3 scripts/ci-receipt.py "$DROPBRIDGE_OUTPUT_DIR" arm64-v8a 'ephemeral CI debug certificate' \
-            'APK CRC, AArch64 JNI and v2 signature; device runtime pending' DropBridge-arm64-debug.apk
+            'APK CRC, AArch64 JNI and v2 signature; device runtime pending' DropBridge-arm64-debug.apk ANDROID_VERSION.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: DroidBridge-Android-ARM64-${{ github.sha }}
@@ -221,6 +224,7 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/android-emulator-delivery"
           sh scripts/fetch-upstream.sh
+          export DROPBRIDGE_VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
           sh scripts/build-android.sh x86_64 upgrade-pair
           out="$DROPBRIDGE_OUTPUT_DIR"
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
@@ -256,8 +260,8 @@ jobs:
           test "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1
           "$ADB" shell input keyevent KEYCODE_WAKEUP
           "$ADB" shell wm dismiss-keyguard
-          python3 scripts/test-android-emulator.py "$out" | tee "$out/ANDROID_RUNTIME.txt"
-          python3 scripts/ci-receipt.py "$out" android-x86_64-api35 'same ephemeral CI debug signer for version 1 and 2' \
+          python3 scripts/test-android-emulator.py "$out" --expected-version "$((GITHUB_RUN_NUMBER + 2))" | tee "$out/ANDROID_RUNTIME.txt"
+          python3 scripts/ci-receipt.py "$out" android-x86_64-api35 'same ephemeral CI debug signer for baseline and Preview' \
             'JNI/WebView, Guest and cancellation, SAF export, native Sharesheet, background and in-place update' \
             DropBridge-x64-debug.apk DropBridge-x64-upgrade-baseline.apk ANDROID_SIMULATOR.png ANDROID_SHARE.png
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
