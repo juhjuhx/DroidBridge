@@ -164,6 +164,9 @@ jobs:
 
   android:
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android-emulator'
+    environment: ${{ github.ref == 'refs/heads/main' && 'android-qa' || 'android-ephemeral' }}
+    env:
+      SIGNING: ${{ github.ref == 'refs/heads/main' && 'fixed DroidBridge QA certificate' || 'ephemeral CI debug certificate' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -186,6 +189,20 @@ jobs:
           sh scripts/fetch-upstream.sh
           export DROPBRIDGE_VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
           sh scripts/build-android.sh
+      - name: Sign main Preview with protected Android QA identity
+        if: github.ref == 'refs/heads/main'
+        env:
+          ANDROID_QA_PASSWORD: ${{ secrets.ANDROID_QA_PASSWORD }}
+          ANDROID_QA_P12_BASE64: ${{ secrets.ANDROID_QA_P12_BASE64 }}
+        run: |
+          cd "$RUNNER_TEMP/delivery"
+          bash "$GITHUB_WORKSPACE/scripts/sign-android-qa.sh" DropBridge-arm64-debug.apk
+          shasum -a 256 DropBridge-*-debug.apk > APK_SHA256.txt
+      - name: Verify final Android APKs
+        run: |
+          set -euo pipefail
+          export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/delivery"
+          export DROPBRIDGE_VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
           apk="$DROPBRIDGE_OUTPUT_DIR/DropBridge-arm64-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='com.dropbridge.app' versionCode='$DROPBRIDGE_VERSION_CODE'" "$RUNNER_TEMP/badging.txt" | tee "$DROPBRIDGE_OUTPUT_DIR/ANDROID_VERSION.txt"
@@ -194,7 +211,7 @@ jobs:
           grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$DROPBRIDGE_OUTPUT_DIR/SIGNATURE.txt"
           unzip -p "$apk" lib/arm64-v8a/libdropbridge_mobile.so > "$RUNNER_TEMP/libdropbridge_mobile.so"
           file "$RUNNER_TEMP/libdropbridge_mobile.so" | grep 'ELF 64-bit.*ARM aarch64'
-          python3 scripts/ci-receipt.py "$DROPBRIDGE_OUTPUT_DIR" arm64-v8a 'ephemeral CI debug certificate' \
+          python3 scripts/ci-receipt.py "$DROPBRIDGE_OUTPUT_DIR" arm64-v8a "$SIGNING" \
             'APK CRC, AArch64 JNI and v2 signature; device runtime pending' DropBridge-arm64-debug.apk ANDROID_VERSION.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -204,6 +221,9 @@ jobs:
           retention-days: 14
 
   android-emulator:
+    environment: ${{ github.ref == 'refs/heads/main' && 'android-qa' || 'android-ephemeral' }}
+    env:
+      SIGNING: ${{ github.ref == 'refs/heads/main' && 'fixed DroidBridge QA certificate' || 'ephemeral CI debug certificate' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -226,6 +246,20 @@ jobs:
           sh scripts/fetch-upstream.sh
           export DROPBRIDGE_VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
           sh scripts/build-android.sh x86_64 upgrade-pair
+      - name: Sign main Preview with protected Android QA identity
+        if: github.ref == 'refs/heads/main'
+        env:
+          ANDROID_QA_PASSWORD: ${{ secrets.ANDROID_QA_PASSWORD }}
+          ANDROID_QA_P12_BASE64: ${{ secrets.ANDROID_QA_P12_BASE64 }}
+        run: |
+          cd "$RUNNER_TEMP/android-emulator-delivery"
+          bash "$GITHUB_WORKSPACE/scripts/sign-android-qa.sh" DropBridge-x64-upgrade-baseline.apk DropBridge-x64-debug.apk
+          shasum -a 256 DropBridge-*-debug.apk > APK_SHA256.txt
+      - name: Verify final Android APKs
+        run: |
+          set -euo pipefail
+          export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/android-emulator-delivery"
+          export DROPBRIDGE_VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
           out="$DROPBRIDGE_OUTPUT_DIR"
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           for role in upgrade-baseline debug; do
@@ -261,7 +295,7 @@ jobs:
           "$ADB" shell input keyevent KEYCODE_WAKEUP
           "$ADB" shell wm dismiss-keyguard
           python3 scripts/test-android-emulator.py "$out" --expected-version "$((GITHUB_RUN_NUMBER + 2))" | tee "$out/ANDROID_RUNTIME.txt"
-          python3 scripts/ci-receipt.py "$out" android-x86_64-api35 'same ephemeral CI debug signer for baseline and Preview' \
+          python3 scripts/ci-receipt.py "$out" android-x86_64-api35 "$SIGNING" \
             'JNI/WebView, Guest and cancellation, SAF export, native Sharesheet, background and in-place update' \
             DropBridge-x64-debug.apk DropBridge-x64-upgrade-baseline.apk ANDROID_SIMULATOR.png ANDROID_SHARE.png
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
