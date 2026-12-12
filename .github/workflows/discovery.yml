@@ -1,0 +1,20 @@
+name: Native discovery regression
+on:
+  push:
+    branches: ['native-airdrop/**']
+    paths: ['crates/**', '.github/workflows/discovery.yml']
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Exercise DNS-SD, registry and network lifecycle
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.1 --profile minimal
+          sh scripts/fetch-upstream.sh
+          cargo test --locked -p bridge-core -p bridge-adapters -p bridge-daemon --lib -- mdns discovery_lifecycle_tests registry::

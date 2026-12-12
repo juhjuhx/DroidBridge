@@ -13,6 +13,7 @@ use std::time::Duration;
 use tokio::task::JoinSet;
 
 pub struct MdnsProvider {
+    epoch: u64,
     daemon: ServiceDaemon,
     services: Vec<String>,
     consumers: JoinSet<()>,
@@ -36,6 +37,7 @@ impl MdnsProvider {
         peers_changed: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, BridgeError> {
         let mut provider = Self {
+            epoch,
             daemon: ServiceDaemon::new()
                 .map_err(|e| BridgeError::Protocol(format!("mdns daemon: {e}")))?,
             services: Vec::new(),
@@ -75,6 +77,10 @@ impl MdnsProvider {
         }
         provider.services = watched.iter().map(|(name, _)| name.clone()).collect();
         Ok(provider)
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     pub fn watched_services(&self) -> &[String] {

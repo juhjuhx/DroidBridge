@@ -414,6 +414,54 @@ impl App {
         }
     }
 
+    fn start_mdns(&self, epoch: u64) {
+        // Only known DNS-SD types are browsed. mDNS results are RESOLVED hints,
+        // never READY; a protocol probe and consent are still required.
+        let dns_sd_types: Vec<ServiceType> = ServiceType::known_types()
+            .into_iter()
+            .filter(|s| s.service.contains("._tcp.local") || s.service.contains("._udp.local"))
+            .collect();
+        match MdnsProvider::start_with_updates(
+            dns_sd_types,
+            self.registry.clone(),
+            epoch,
+            self.peer_updates("mdns_peers_changed"),
+        ) {
+            Ok(mdns) => {
+                *self.mdns.lock().unwrap() = Some(mdns);
+                self.emit(
+                    "mdns_started",
+                    json!({ "epoch": epoch, "note": "RESOLVED hints only; no auto-accept" }),
+                );
+            }
+            Err(error) => self.emit(
+                "mdns_failed",
+                json!({
+                    "reason": error.to_string(),
+                    "fallback": "Guest and manual LocalSend remain available"
+                }),
+            ),
+        }
+    }
+
+    async fn rebind_mdns(&self) {
+        let previous = self.mdns.lock().unwrap().take();
+        let Some(previous) = previous else { return };
+        let epoch = previous.epoch();
+        // Drain every browse consumer before retiring its hints. A queued
+        // resolution must never resurrect a route from the old network.
+        let stopped = previous.stop().await;
+        let removed = self.registry.retire_mdns_hints(epoch);
+        if removed != 0 {
+            self.emit("mdns_peers_changed", json!({ "removed": removed }));
+        }
+        match stopped {
+            Err(error) => self.emit("mdns_failed", json!({ "reason": error.to_string() })),
+            Ok(()) if !self.shutdown.is_cancelled() => self.start_mdns(epoch + 1),
+            Ok(()) => {}
+        }
+    }
+
     /// Cross-platform fallback for interface events: bounded snapshot diff.
     /// Native watchers can replace this when available; Guest/manual paths
     /// remain usable even if discovery never recovers.
@@ -440,6 +488,7 @@ impl App {
                 }
                 app.expire_discovery_peers();
                 if resumed || !changed.is_empty() {
+                    app.rebind_mdns().await;
                     if let Some(config) = &mut local_send {
                         config.epoch += 1;
                         app.rebind_local_discovery(config.clone()).await;
@@ -2309,33 +2358,7 @@ pub async fn start(config: AppConfig) -> Result<App, BridgeError> {
         app.rebind_local_discovery(config.clone()).await;
     }
 
-    // Only known DNS-SD types are browsed. mDNS results are RESOLVED hints,
-    // never READY; a protocol probe and consent are still required.
-    let dns_sd_types: Vec<ServiceType> = ServiceType::known_types()
-        .into_iter()
-        .filter(|s| s.service.contains("._tcp.local") || s.service.contains("._udp.local"))
-        .collect();
-    match MdnsProvider::start_with_updates(
-        dns_sd_types,
-        app.registry.clone(),
-        1,
-        app.peer_updates("mdns_peers_changed"),
-    ) {
-        Ok(mdns) => {
-            *app.mdns.lock().unwrap() = Some(mdns);
-            app.emit(
-                "mdns_started",
-                json!({ "note": "RESOLVED hints only; no auto-accept" }),
-            );
-        }
-        Err(error) => app.emit(
-            "mdns_failed",
-            json!({
-                "reason": error.to_string(),
-                "fallback": "Guest and manual LocalSend remain available"
-            }),
-        ),
-    }
+    app.start_mdns(1);
     crate::trace_startup("discovery", started);
     app.spawn_network_watch(discovery_config);
     Ok(app)
@@ -2580,6 +2603,61 @@ mod discovery_lifecycle_tests {
         assert!(!second.announce().await);
         assert!(app.discovery.lock().unwrap().is_none());
         assert!(app.network_watch.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn mdns_rebind_withdraws_only_old_browse_hints() {
+        use bridge_core::{Capability, DiscoverySource, EvidenceLevel, Observation, PeerState};
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(AppConfig {
+            spool_dir: dir.path().join("received"),
+            share_dir: dir.path().join("shared"),
+            ..Default::default()
+        });
+        let baseline = Arc::strong_count(&app.registry);
+        app.start_mdns(1);
+        let now = now_secs();
+        let mut keys = Vec::new();
+        for (protocol, source, status) in [
+            (Protocol::AirDrop, DiscoverySource::Mdns, PeerState::Resolved),
+            (Protocol::AirDrop, DiscoverySource::Manual, PeerState::Resolved),
+            (Protocol::QuickShare, DiscoverySource::Mdns, PeerState::ReadyToOffer),
+        ] {
+            let key = EndpointKey {
+                protocol,
+                service_instance: "Studio._airdrop._tcp.local.".into(),
+                interface_id: "awdl0".into(),
+                address: "fe80::42%7".into(),
+                port: 8777 + keys.len() as u16,
+                epoch: 1,
+            };
+            let mut capability = Capability::hint(source);
+            capability.status = status;
+            app.registry.upsert(
+                Observation {
+                    key: key.clone(),
+                    source,
+                    observed_at: now,
+                    expires_at: now + 30,
+                    evidence: EvidenceLevel::Resolved,
+                    rssi_hint: None,
+                },
+                capability,
+            );
+            keys.push(key);
+        }
+        for epoch in [2, 3] {
+            app.rebind_mdns().await;
+            assert_eq!(app.mdns.lock().unwrap().as_ref().unwrap().epoch(), epoch);
+            let peers = app.registry.peers();
+            for (index, key) in keys.iter().enumerate() {
+                assert_eq!(peers.iter().any(|p| p.observation.key == *key), index != 0);
+            }
+        }
+        app.shutdown.cancel();
+        app.rebind_mdns().await;
+        assert!(app.mdns.lock().unwrap().is_none());
+        assert_eq!(Arc::strong_count(&app.registry), baseline);
     }
 
     #[tokio::test]

@@ -76,6 +76,18 @@ impl Registry {
         self.peers.lock().unwrap().remove(key);
     }
 
+    /// The Quick Share engine also reports Mdns, but owns its ready endpoints.
+    pub fn retire_mdns_hints(&self, epoch: u64) -> usize {
+        let mut peers = self.peers.lock().unwrap();
+        let before = peers.len();
+        peers.retain(|key, peer| {
+            key.epoch != epoch
+                || peer.observation.source != DiscoverySource::Mdns
+                || peer.capability.status != PeerState::Resolved
+        });
+        before - peers.len()
+    }
+
     /// Withdraws the observations owned by one mDNS browse generation.
     pub fn remove_mdns_instance(&self, protocol: Protocol, fullname: &str, epoch: u64) -> bool {
         let mut peers = self.peers.lock().unwrap();
