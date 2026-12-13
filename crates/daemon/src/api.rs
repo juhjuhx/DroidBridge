@@ -53,6 +53,7 @@ struct ObexSendBody {
 #[derive(Debug, Deserialize)]
 struct QuickShareSendBody {
     endpoint: String,
+    expected_key: Option<bridge_core::EndpointKey>,
     source_ids: Vec<String>,
 }
 
@@ -580,7 +581,7 @@ async fn quickshare_send(
 ) -> Response {
     #[cfg(feature = "quickshare")]
     {
-        match app.quickshare_send(&body.endpoint, body.source_ids).await {
+        match app.quickshare_send(&body.endpoint, body.expected_key.as_ref(), body.source_ids).await {
             Ok(value) => Json(value).into_response(),
             Err(bridge_core::BridgeError::NoRoute) => StatusCode::CONFLICT.into_response(),
             Err(bridge_core::BridgeError::InvalidFilename) => {

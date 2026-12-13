@@ -1,13 +1,13 @@
 {
   "schema": "droidbridge-upstream-candidates/1",
-  "status": "candidate-pins-not-integrated",
+  "status": "mixed",
   "components": [
     {
       "fork": "https://github.com/juhjuhx/owly",
       "upstream": "https://github.com/t4t5/owly",
       "candidate_commit": "9d4b0fe23ba0625922eb500115093a0d738da749",
       "license_summary": "MIT",
-      "purpose": "Linux AWDL and AirDrop sans-I/O candidate"
+      "purpose": "Optional owly-airdrop 0.5.0 sans-I/O core (default features disabled). Authenticated transport and physical AWDL remain unverified."
     },
     {
       "fork": "https://github.com/juhjuhx/nekodrop",

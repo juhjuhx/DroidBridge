@@ -81,6 +81,8 @@ flowchart LR
 
 ## Quick Share 出站
 
+- 管理頁隨 `endpoint` 傳送選取時的 `expected_key`。若與目前引擎端點不同（包含網路世代），回傳 HTTP 409，保留來源並要求重新選擇。舊客戶端可省略此欄位，僅依目前端點 ID 查找。LocalSend 與 Quick Share 在取得傳送資源前均由 registry 和路由引擎檢查檔案類型、大小、方向與授權。
+
 - 共用發送表單選擇活躍 Quick Share 端點，提交對應來源 ID。選配引擎的端點 ID、位址和埠須與 registry 快照吻合。
 - Quick Share API 受理後回傳工作 `id`。同一 ID 在 TransferJobs 快照與 SSE 使用。取消採用現有工作入口，等候中的工作可直接終結，進入引擎的工作依引擎結果處理。
 - 出站進度採 pinned RQS 傳輸事件。引擎在寫出封包後計入傳送位元組，檔案是否已由對端保存仍由實體互通驗收確認。

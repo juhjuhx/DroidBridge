@@ -1672,6 +1672,7 @@ impl App {
     pub async fn quickshare_send(
         &self,
         endpoint_id: &str,
+        expected: Option<&EndpointKey>,
         source_ids: Vec<String>,
     ) -> Result<Value, BridgeError> {
         use bridge_adapters::quickshare::QsOutcome;
@@ -1688,7 +1689,7 @@ impl App {
             let state = map.get(endpoint_id).ok_or(BridgeError::NoRoute)?;
             (state.info.clone(), state.key.clone())
         };
-        if self.registry.resolve(&key, now_secs()).is_err() {
+        if expected.is_some_and(|selected| selected != &key) {
             return Err(BridgeError::NoRoute);
         }
         let mut paths = Vec::with_capacity(source_ids.len());
@@ -1702,6 +1703,7 @@ impl App {
             size = size.checked_add(metadata.len()).ok_or(BridgeError::QuotaExceeded)?;
             paths.push(path);
         }
+        self.file_route(&key, size)?;
         let leases = source_ids.iter()
             .map(|id| SourceLease::acquire(self.sources.clone(), id))
             .collect::<Result<Vec<_>, _>>()?;
@@ -1722,7 +1724,7 @@ impl App {
                 biased;
                 _ = cancel.cancelled() => Ok(QsOutcome::Cancelled),
                 guard = engine.lock() => match guard.as_ref() {
-                    Some(engine) if app.registry.resolve(&key, now_secs()).is_ok() => {
+                    Some(engine) if app.file_route(&key, size).is_ok() => {
                         app.mark_transfer_started(id);
                         let mut last_emitted = 0;
                         engine.send_files(info, &paths, cancel.clone(), |state, sent_bytes| {
@@ -1889,6 +1891,27 @@ impl App {
         self.publish_guest(Some(canonical), lease).await
     }
 
+    // Registry resolution checks the exact network generation and TTL. A live
+    // LAN observation permits an offer, never proof of delivery or consent.
+    fn file_route(&self, endpoint: &EndpointKey, bytes: u64) -> Result<bridge_core::Route, BridgeError> {
+        let peer = self.registry.resolve(endpoint, now_secs()).map_err(|_| BridgeError::NoRoute)?;
+        let resolved = !matches!(peer.observation.evidence, bridge_core::EvidenceLevel::Seen);
+        bridge_core::route::select_file_route(
+            vec![bridge_core::Candidate {
+                endpoint: endpoint.clone(),
+                capability: peer.capability,
+                native_receiver_without_extra_app: endpoint.protocol == Protocol::QuickShare,
+                throughput_hint: 0,
+                stable_link: resolved,
+                disruption_risk: 0.0,
+                last_success_same_environment: false,
+                same_network: resolved,
+            }],
+            &bridge_core::RoutePolicy::default(),
+            bytes,
+        ).ok_or(BridgeError::NoRoute)
+    }
+
     /// Transfer orchestrator: endpoint revalidation -> capability gate -> route
     /// -> consent. Managers never receive arbitrary local paths from the API;
     /// callers pass a file reference that must resolve inside share_dir.
@@ -1916,34 +1939,11 @@ impl App {
         if (source_id.is_none() && !canonical.starts_with(&root)) || !canonical.is_file() {
             return Err(BridgeError::InvalidFilename);
         }
-        let peer = self
-            .registry
-            .resolve(endpoint, now_secs())
-            .map_err(|_| BridgeError::NoRoute)?;
-        if !peer.capability.is_ready() {
+        if endpoint.protocol != Protocol::LocalSend {
             return Err(BridgeError::NoRoute);
         }
-        if endpoint.protocol != Protocol::LocalSend {
-            return Err(BridgeError::Protocol(format!(
-                "{:?} adapter not connected; use Guest fallback",
-                endpoint.protocol
-            )));
-        }
         let metadata = std::fs::metadata(&canonical)?;
-        let route = bridge_core::select_route(
-            vec![bridge_core::Candidate {
-                endpoint: endpoint.clone(),
-                capability: peer.capability.clone(),
-                native_receiver_without_extra_app: false,
-                throughput_hint: 0,
-                stable_link: true,
-                disruption_risk: 0.0,
-                last_success_same_environment: false,
-                same_network: true,
-            }],
-            &bridge_core::RoutePolicy::default(),
-        )
-        .ok_or(BridgeError::NoRoute)?;
+        let route = self.file_route(endpoint, metadata.len())?;
         let offer = bridge_core::Offer {
             file_name: canonical
                 .file_name()
@@ -1957,7 +1957,7 @@ impl App {
         };
         let id = self
             .sessions
-            .offer(offer.clone(), peer.capability, route.capability)?;
+            .offer(offer.clone(), route.capability.clone(), route.capability)?;
         self.transfers.lock().unwrap().active.insert(
             id,
             TransferRuntime {
@@ -3000,7 +3000,7 @@ mod quickshare_send_tests {
         let key = quickshare_peer(&app, listener.local_addr().unwrap().port());
         let staged = app.stage_file("active.bin", Some(3), axum::body::Body::from("abc")).await.unwrap();
         let source = staged["id"].as_str().unwrap().to_owned();
-        let response = app.quickshare_send("peer", vec![source.clone()]).await.unwrap();
+        let response = app.quickshare_send("peer", None, vec![source.clone()]).await.unwrap();
         let id = Uuid::parse_str(response["id"].as_str().unwrap()).unwrap();
         let (_peer, _) = tokio::time::timeout(Duration::from_secs(4), listener.accept()).await.unwrap().unwrap();
         assert_eq!(app.transfer_status(id).unwrap()["state"], "sending");
@@ -3029,11 +3029,15 @@ mod quickshare_send_tests {
         let mut events = app.events.subscribe();
 
         assert_eq!(app.quickshare_status()["running"], false);
-        assert!(matches!(app.quickshare_send("peer", vec![source.clone()]).await, Err(BridgeError::NoRoute)));
+        assert!(matches!(app.quickshare_send("peer", None, vec![source.clone()]).await, Err(BridgeError::NoRoute)));
         let mut run = QuickShareRun::new(&app.shutdown);
         run.ready = true;
         *app.qs_run.lock().unwrap() = Some(run);
-        let result = app.quickshare_send("peer", vec![source.clone()]).await.unwrap();
+        let mut previous = key.clone();
+        previous.epoch += 1;
+        assert!(matches!(app.quickshare_send("peer", Some(&previous), vec![source.clone()]).await,
+            Err(BridgeError::NoRoute)));
+        let result = app.quickshare_send("peer", Some(&key), vec![source.clone()]).await.unwrap();
         let id = Uuid::parse_str(result["id"].as_str().expect("accepted Quick Share job ID")).unwrap();
         assert_eq!(app.transfer_status(id).unwrap()["state"], "local_authorized");
         assert!(!app.sources.release(&source));

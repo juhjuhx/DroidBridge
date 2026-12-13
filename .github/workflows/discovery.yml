@@ -1,8 +1,11 @@
 name: Native discovery regression
 on:
   push:
-    branches: ['native-airdrop/**']
-    paths: ['crates/**', '.github/workflows/discovery.yml']
+    branches: [main, 'native-airdrop/**']
+    paths: ['crates/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'scripts/fetch-upstream.sh', 'scripts/upstream/**', '.github/workflows/discovery.yml']
+  pull_request:
+    branches: [main]
+    paths: ['crates/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'scripts/fetch-upstream.sh', 'scripts/upstream/**', '.github/workflows/discovery.yml']
 permissions:
   contents: read
 jobs:
@@ -17,7 +20,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.97.1 --profile minimal
           sh scripts/fetch-upstream.sh
-          cargo test --locked -p bridge-core -p bridge-adapters -p bridge-daemon --lib -- mdns discovery_lifecycle_tests registry::
+          cargo test --locked -p bridge-core -p bridge-adapters -p bridge-daemon --lib -- mdns discovery_lifecycle_tests registry:: route::
       - name: Verify pinned AirDrop codec and receive path
         run: |
           set -euo pipefail
@@ -25,3 +28,8 @@ jobs:
           cargo tree --locked -p bridge-adapters --edges normal --features airdrop | grep -A7 owly-airdrop
           cargo test --locked -p bridge-adapters --features airdrop --lib airdrop::
           cargo test --locked -p bridge-daemon --features airdrop --lib airdrop::
+      - name: Verify optional Quick Share selection and cancellation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libdbus-1-dev
+          cargo test --locked -p bridge-daemon --features quickshare --lib quickshare_send_tests::
