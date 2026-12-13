@@ -2083,7 +2083,8 @@ impl App {
             return Err(BridgeError::NoRoute);
         }
         let sender = self.sender.lock().unwrap().clone().ok_or(BridgeError::NoRoute)?;
-        let clock = Arc::new(std::sync::atomic::AtomicU64::new(now_secs()));
+        let started = Instant::now();
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let items = work.iter().map(|(id, file, status)| {
             let id = *id;
             self.mark_transfer_started(id);
@@ -2094,7 +2095,7 @@ impl App {
             (file.path.clone(), move |bytes: u64| {
                 use std::sync::atomic::Ordering::Relaxed;
                 status.lock().unwrap().bytes = bytes;
-                clock.store(now_secs(), Relaxed);
+                clock.store(started.elapsed().as_secs(), Relaxed);
                 if bytes.saturating_sub(last.load(Relaxed)) >= 1024 * 1024 {
                     last.store(bytes, Relaxed);
                     app.emit("transfer_progress", json!({ "id": id, "bytes": bytes }));
@@ -2105,7 +2106,7 @@ impl App {
         let io = cancel.child_token();
         let mut expired = false;
         let transfer = sender.send_batch(endpoint, items, io.clone(), self.config.connect_timeout,
-            || clock.store(now_secs(), std::sync::atomic::Ordering::Relaxed),
+            || clock.store(started.elapsed().as_secs(), std::sync::atomic::Ordering::Relaxed),
             |i, receipt| {
                 self.finish_transfer(work[i].0, if receipt.protocol_ack { "completed" } else { "rejected" },
                     &receipt.detail);
@@ -2118,7 +2119,7 @@ impl App {
                     result.map_err(|error| BridgeError::Protocol(format!("LocalSend idle timeout: {error}")))
                 } else { result },
                 _ = tokio::time::sleep(Duration::from_secs(5)), if !io.is_cancelled() => {
-                    if now_secs().saturating_sub(clock.load(std::sync::atomic::Ordering::Relaxed))
+                    if started.elapsed().as_secs().saturating_sub(clock.load(std::sync::atomic::Ordering::Relaxed))
                         >= self.config.idle_timeout.as_secs() {
                         tracing::warn!("LocalSend session idle timeout");
                         expired = true;
@@ -2291,11 +2292,14 @@ impl App {
 
     /// Stops accepting work before the mobile shell releases its executor.
     pub async fn stop_embedded(&self) {
+        let start = Instant::now();
+        let mark = |stage: &str| tracing::info!(stage, elapsed_us = start.elapsed().as_micros() as u64, "shutdown_phase");
         self.shutdown.cancel();
         let mut outbound = std::mem::take(&mut self.transfers.lock().unwrap().outbound);
         while let Some(result) = outbound.join_next().await {
             if let Err(error) = result { tracing::error!(%error, "LocalSend shutdown worker failed"); }
         }
+        mark("outbound");
         #[cfg(feature = "airdrop")]
         {
             let tasks = self.air_connections.lock().unwrap().clone();
@@ -2309,10 +2313,12 @@ impl App {
                 tracing::warn!(%error, "Network interface watcher failed");
             }
         }
+        mark("watcher");
         let discovery = self.discovery.lock().unwrap().take();
         if let Some(discovery) = discovery {
             discovery.stop().await;
         }
+        mark("discovery");
         let mdns = self.mdns.lock().unwrap().take();
         if let Some(mdns) = mdns {
             if let Err(error) = mdns.stop().await {
@@ -2322,10 +2328,12 @@ impl App {
         if let Err(error) = self.stop_guest().await {
             tracing::warn!(%error, "Guest hotspot could not be restored during runtime shutdown");
         }
+        mark("guest");
         let receiver = self.receiver.lock().unwrap().take();
         if let Some(mut receiver) = receiver {
             receiver.stop().await;
         }
+        mark("receiver");
         #[cfg(feature = "quickshare")]
         if let Err(error) = self.stop_quickshare().await {
             tracing::warn!(%error, "Quick Share shutdown did not confirm complete cleanup");

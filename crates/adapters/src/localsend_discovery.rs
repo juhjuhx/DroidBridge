@@ -177,20 +177,27 @@ impl LocalSendDiscovery {
     }
 
     pub async fn stop(&self) {
+        let start = std::time::Instant::now();
+        let mark = |stage: &str| tracing::info!(stage, elapsed_us = start.elapsed().as_micros() as u64, "shutdown_phase");
         self.stopping.cancel();
         if let Some(tx) = self.stop_tx.lock().unwrap().take() {
             let _ = tx.send(());
         }
 
         let mut projection = self.projecting.lock().await;
-        self.handle.wait_stopped().await;
+        // Release any outstanding announce socket clones before measuring
+        // completion of the receiver loops and the final socket close.
         let _burst = self.announcing.lock().await;
+        mark("announce_quiesced");
+        self.handle.wait_stopped().await;
+        mark("multicast_closed");
         if let Some(task) = projection.as_mut() {
             if let Err(error) = task.await {
                 tracing::warn!(%error, "LocalSend discovery event task failed");
             }
             projection.take();
         }
+        mark("projection_joined");
     }
 }
 
