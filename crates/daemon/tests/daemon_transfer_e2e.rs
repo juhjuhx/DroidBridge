@@ -529,6 +529,23 @@ async fn one_offer_per_batch_and_shutdown_drains_pending_consent() {
             let request = requests.recv().await.unwrap();
             assert_eq!(request.files.len(), 2);
             assert_eq!(request.total_bytes, 3);
+            if state == "rejected" {
+                // A second independent request must not displace the pending offer.
+                let other = app.prepare_send("原檔.bin", &key, None).unwrap();
+                let id = uuid::Uuid::parse_str(other["id"].as_str().unwrap()).unwrap();
+                while !app.sessions.snapshot(id).unwrap().status.is_terminal() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let busy = app.transfer_status(id).unwrap();
+                assert_eq!(busy["state"], "failed");
+                assert!(busy["detail"].as_str().unwrap().contains("409"), "{busy}");
+            }
+            if state == "completed" {
+                // A new offer must not use the withdrawn route. This existing
+                // TLS session, however, still owns both file grants.
+                app.registry.remove(&key);
+                assert!(app.prepare_send("空.txt", &key, None).is_err());
+            }
             if state == "cancelled" {
                 app.stop_embedded().await;
             } else {
@@ -547,6 +564,11 @@ async fn one_offer_per_batch_and_shutdown_drains_pending_consent() {
                 }
             }
             assert!(requests.try_recv().is_err());
+            if state == "completed" {
+                let renewed = app.register_manual_peer(bridge_core::Protocol::LocalSend,
+                    "127.0.0.1".into(), remote.port(), Some(key.service_instance.clone())).await.unwrap();
+                assert_eq!(key, renewed);
+            }
             if state == "rejected" {
                 assert_eq!(spool.read_dir().unwrap().count(), 0);
             } else {

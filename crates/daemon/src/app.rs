@@ -2102,6 +2102,7 @@ impl App {
             })
         }).collect();
         let transfer = sender.send_batch(endpoint, items, cancel.clone(), self.config.connect_timeout,
+            || clock.store(now_secs(), std::sync::atomic::Ordering::Relaxed),
             |i, receipt| {
                 self.finish_transfer(work[i].0, if receipt.protocol_ack { "completed" } else { "rejected" },
                     &receipt.detail);

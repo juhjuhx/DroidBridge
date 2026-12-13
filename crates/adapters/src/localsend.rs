@@ -214,11 +214,15 @@ impl LocalSendReceiver {
                             .duration_since(std::time::SystemTime::now()).unwrap_or_default();
                         let mut decision_tx = decision_tx;
                         let (tx, rx) = oneshot::channel::<bool>();
+                        let Some(total_bytes) = files.values().try_fold(0u64, |sum, f| sum.checked_add(f.size)) else {
+                            let _ = decision_tx.send(PrepareUploadDecisionV2::Decline);
+                            continue;
+                        };
                         let request = ConsentRequest {
                             session_id: session_id.clone(),
                             sender: info.alias,
                             files: files.values().map(|file| file.file_name.clone()).collect(),
-                            total_bytes: files.values().map(|f| f.size).sum(),
+                            total_bytes,
                             expires_at,
                             decision: tx,
                         };
@@ -487,7 +491,7 @@ impl LocalSendSender {
     ) -> Result<Receipt, BridgeError> {
         let mut receipt = None;
         self.send_batch(endpoint, vec![(path.to_owned(), progress)], cancel, connect_timeout,
-            |_, result| receipt = Some(result)).await?;
+            || {}, |_, result| receipt = Some(result)).await?;
         receipt.ok_or_else(|| BridgeError::Protocol("missing file outcome".into()))
     }
 
@@ -499,6 +503,7 @@ impl LocalSendSender {
         items: Vec<(PathBuf, P)>,
         cancel: tokio_util::sync::CancellationToken,
         connect_timeout: Duration,
+        mut hashing: impl FnMut() + Send,
         mut finish: impl FnMut(usize, Receipt) + Send,
     ) -> Result<(), BridgeError> {
         let expected = if endpoint.service_instance.is_empty() {
@@ -525,7 +530,7 @@ impl LocalSendSender {
                 result = async {
                     let mut source = tokio::fs::File::open(&path).await?;
                     let size = source.metadata().await?.len();
-                    hash_stream(&mut source, size).await
+                    hash_stream(&mut source, size, &mut hashing).await
                 } => result?,
             };
             let id = uuid::Uuid::new_v4().to_string();
@@ -556,6 +561,9 @@ impl LocalSendSender {
                     finish(i, Receipt { protocol_ack: false, detail: "receiver rejected offer (403)".into() });
                 }
                 return Ok(());
+            }
+            Err(localsend::http::client::ClientError::StatusCode(error)) if error.status == 409 => {
+                return Err(BridgeError::Protocol("receiver busy (409)".into()));
             }
             Err(error) => return Err(BridgeError::Protocol(format!("prepare-upload failed: {error}"))),
         };
@@ -600,6 +608,7 @@ impl LocalSendSender {
 async fn hash_stream<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     expected_size: u64,
+    mut activity: impl FnMut(),
 ) -> Result<(u64, String), BridgeError> {
     let mut buffer = vec![0u8; 128 * 1024];
     let mut hasher = Sha256::new();
@@ -612,6 +621,7 @@ async fn hash_stream<R: tokio::io::AsyncRead + Unpin>(
         if n == 0 {
             break;
         }
+        activity();
         hasher.update(&buffer[..n]);
         total += n as u64;
         if total > expected_size {
@@ -635,11 +645,51 @@ mod integrity_tests {
     use std::io::Cursor;
 
     #[tokio::test]
+    async fn localsend_registration_recovers_same_hint_after_failed_reverse_tls() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::new());
+        let (tx, _rx) = mpsc::channel(1);
+        let config = |port, identity, peers| LocalSendReceiverConfig {
+            bind_port: port, alias: "same alias".into(), spool_root: dir.path().to_owned(),
+            registry: peers, consent_tx: tx.clone(), epoch: 1,
+            identity: Some(identity), storage: None,
+        };
+        let identity = LocalIdentity::generate().unwrap();
+        let mut local = LocalSendReceiver::start(config(0, LocalIdentity::generate().unwrap(),
+            registry.clone())).await.unwrap();
+        let unavailable = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = unavailable.local_addr().unwrap().port();
+        let sender = LocalSendSender::new(identity.clone(), "same alias".into(), port);
+        let register = || sender.probe("127.0.0.1", local.port(), "same alias",
+            Some(local.endpoint().service_instance), Duration::from_secs(2));
+        register().await.unwrap();
+        let (socket, _) = tokio::time::timeout(Duration::from_secs(2), unavailable.accept())
+            .await.unwrap().unwrap();
+        drop(socket);
+        drop(unavailable);
+        tokio::time::sleep(Duration::from_millis(5100)).await;
+        let peer = registry.peers().pop().unwrap();
+        assert!(!peer.capability.is_ready());
+        let mut remote = LocalSendReceiver::start(config(port, identity, Arc::new(Registry::new())))
+            .await.unwrap();
+        register().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !registry.resolve(&peer.observation.key, now_secs()).is_ok_and(|p| p.capability.is_ready()) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.expect("unchanged hint should retry after listener recovery");
+        local.advance_network_epoch(2);
+        assert!(registry.resolve(&peer.observation.key, now_secs()).is_err());
+        remote.stop().await;
+        local.stop().await;
+    }
+
+    #[tokio::test]
     async fn bounded_hash_matches_sha256_without_whole_file_buffer() {
         let payload = vec![7u8; 1024 * 1024 + 17];
         let expected = hex::encode(Sha256::digest(&payload));
         let mut reader = Cursor::new(payload.clone());
-        let (size, sha256) = hash_stream(&mut reader, payload.len() as u64)
+        let (size, sha256) = hash_stream(&mut reader, payload.len() as u64, || {})
             .await
             .unwrap();
         assert_eq!(size, payload.len() as u64);
@@ -650,7 +700,7 @@ mod integrity_tests {
     async fn hash_detects_source_changed_mid_stream() {
         let payload = b"stable-prefix";
         let mut reader = Cursor::new(payload.to_vec());
-        assert!(hash_stream(&mut reader, payload.len() as u64 + 1)
+        assert!(hash_stream(&mut reader, payload.len() as u64 + 1, || {})
             .await
             .is_err());
     }

@@ -43,3 +43,7 @@ jobs:
           sudo apt-get install -y libdbus-1-dev protobuf-compiler
           cargo test --locked -p bridge-daemon --features quickshare --lib -- quickshare_send_tests:: quickshare_send_requires_selected_endpoint
           timeout 90s cargo test --locked -p bridge-daemon --features quickshare --lib quickshare_concurrent_start_stop_with_active_loopback_job -- --ignored --nocapture
+      - name: Verify the default workspace and embedded runtime
+        run: |
+          node --check web/app.js
+          cargo test --locked --workspace
