@@ -24,6 +24,7 @@ jobs:
       - name: Verify the management picker with the current daemon
         run: |
           set -euo pipefail
+          cargo test --locked -p bridge-daemon --test daemon_transfer_e2e
           cargo build --locked -p bridge-daemon
           python3 -m venv "$RUNNER_TEMP/browser"
           "$RUNNER_TEMP/browser/bin/pip" install playwright==1.60.0

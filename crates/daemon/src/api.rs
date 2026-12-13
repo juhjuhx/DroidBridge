@@ -471,17 +471,14 @@ async fn send_batch(
     if body.items.is_empty() || body.items.len() > 64 {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let mut out = Vec::new();
-    for item in body.items {
-        if item.file.contains('/') || item.file.contains('\\') || item.file.contains("..") {
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-        match app.prepare_send(&item.file, &body.endpoint, item.source_id.clone()) {
-            Ok(value) => out.push(value),
-            Err(error) => return (StatusCode::CONFLICT, error.to_string()).into_response(),
-        }
+    if body.items.iter().any(|item| item.file.contains(['/', '\\']) || item.file.contains("..")) {
+        return StatusCode::BAD_REQUEST.into_response();
     }
-    Json(json!({ "jobs": out })).into_response()
+    let items = body.items.into_iter().map(|item| (item.file, item.source_id));
+    match app.prepare_batch(&body.endpoint, items) {
+        Ok(jobs) => Json(json!({ "jobs": jobs })).into_response(),
+        Err(error) => (StatusCode::CONFLICT, error.to_string()).into_response(),
+    }
 }
 
 #[derive(Deserialize)]

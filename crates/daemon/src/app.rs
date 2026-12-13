@@ -289,11 +289,10 @@ impl Drop for NativeStage {
     }
 }
 
-#[derive(Clone)]
 struct LocalSendWork {
     path: PathBuf,
     endpoint: EndpointKey,
-    source_id: Option<String>,
+    lease: Option<SourceLease>,
 }
 
 pub(crate) struct TransferRuntime {
@@ -1939,6 +1938,48 @@ impl App {
         endpoint: &EndpointKey,
         source_id: Option<String>,
     ) -> Result<Value, BridgeError> {
+        let (id, job) = self.queue_send(file, endpoint, source_id)?;
+        let app = self.clone();
+        tokio::spawn(async move { app.run_transfer(id).await });
+        Ok(job)
+    }
+
+    pub(crate) fn prepare_batch(
+        &self,
+        endpoint: &EndpointKey,
+        items: impl Iterator<Item = (String, Option<String>)>,
+    ) -> Result<Vec<Value>, BridgeError> {
+        let mut ids = Vec::new();
+        let mut jobs = Vec::new();
+        for (file, source) in items {
+            match self.queue_send(&file, endpoint, source) {
+                Ok((id, job)) => {
+                    ids.push(id);
+                    jobs.push(job);
+                }
+                Err(error) => {
+                    for id in ids {
+                        self.cancel_transfer(id);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        // LocalSend v2 has one pending/active session slot per receiver.
+        let app = self.clone();
+        tokio::spawn(async move {
+            for id in ids {
+                app.run_transfer(id).await;
+            }
+        });
+        Ok(jobs)
+    }
+
+    fn queue_send(
+        &self, file: &str, endpoint: &EndpointKey, source_id: Option<String>,
+    ) -> Result<(Uuid, Value), BridgeError> {
+        let lease = source_id.as_deref()
+            .map(|id| SourceLease::acquire(self.sources.clone(), id)).transpose()?;
         let root = self
             .config
             .share_dir
@@ -1988,7 +2029,7 @@ impl App {
                 })),
                 cancel: self.shutdown.child_token(),
                 protocol: Protocol::LocalSend,
-                local_send: Some(LocalSendWork { path: canonical.clone(), endpoint: endpoint.clone(), source_id }),
+                local_send: Some(LocalSendWork { path: canonical.clone(), endpoint: endpoint.clone(), lease }),
                 started_at: None,
             },
         );
@@ -1999,124 +2040,109 @@ impl App {
             "transfer_prepared",
             json!({ "id": id, "file": offer.file_name, "protocol": endpoint.protocol }),
         );
-        self.start_transfer(id);
-        Ok(json!({
+        Ok((id, json!({
             "id": id,
             "status": "local_authorized",
             "offer": offer,
             "path": canonical.to_string_lossy(),
-        }))
+        })))
     }
 
-    /// Spawns the real adapter transfer after local consent. Progress comes
-    /// from the upstream LocalSend body writer, not from a timer.
-    fn start_transfer(&self, id: Uuid) -> bool {
+    async fn run_transfer(&self, id: Uuid) {
         let (cancel, work) = {
-            let jobs = self.transfers.lock().unwrap();
-            let Some(job) = jobs.active.get(&id) else { return false };
-            let Some(work) = job.local_send.clone() else { return false };
-            if !self.sessions.begin_transfer(id) { return false }
+            let mut jobs = self.transfers.lock().unwrap();
+            let Some(job) = jobs.active.get_mut(&id) else { return };
+            let Some(work) = job.local_send.take() else { return };
+            if !self.sessions.begin_transfer(id) { return }
             (job.cancel.clone(), work)
         };
-        let app = self.clone();
-        tokio::spawn(async move {
-            if cancel.is_cancelled() {
-                app.finish_transfer(id, "cancelled", "send cancelled");
-                return;
+        if cancel.is_cancelled() {
+            self.finish_transfer(id, "cancelled", "send cancelled");
+            return;
+        }
+        // Revalidate after consent: the network may have changed.
+        if !self.registry.resolve(&work.endpoint, now_secs()).is_ok_and(|peer| peer.capability.is_ready()) {
+            self.finish_transfer(id, "failed", "endpoint expired before transfer");
+            return;
+        }
+        let sender = self.sender.lock().unwrap().clone();
+        let Some(sender) = sender else {
+            self.finish_transfer(id, "failed", "LocalSend sender unavailable");
+            return;
+        };
+        self.mark_transfer_started(id);
+        let status = {
+            let jobs = self.transfers.lock().unwrap();
+            jobs.active.get(&id).map(|j| j.status.clone())
+        };
+        let emit_app = self.clone();
+        let last_emit = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let last_progress = Arc::new(std::sync::atomic::AtomicU64::new(now_secs()));
+        let progress_clock = last_progress.clone();
+        let progress = move |bytes: u64| {
+            if let Some(status) = &status {
+                status.lock().unwrap().bytes = bytes;
             }
-            // Revalidate after consent: the network may have changed.
-            if !app.registry.resolve(&work.endpoint, now_secs()).is_ok_and(|peer| peer.capability.is_ready()) {
-                app.finish_transfer(id, "failed", "endpoint expired before transfer");
-                return;
+            progress_clock.store(now_secs(), std::sync::atomic::Ordering::Relaxed);
+            let last = last_emit.load(std::sync::atomic::Ordering::Relaxed);
+            if bytes.saturating_sub(last) >= 1024 * 1024 {
+                last_emit.store(bytes, std::sync::atomic::Ordering::Relaxed);
+                emit_app.emit("transfer_progress", json!({ "id": id, "bytes": bytes }));
             }
-            let source_lease = match work.source_id.as_deref()
-                .map(|id| SourceLease::acquire(app.sources.clone(), id)).transpose() {
-                Ok(lease) => lease,
-                Err(_) => {
-                    app.finish_transfer(id, "failed", "transfer source expired before use");
-                    return;
+        };
+        // Idle watchdog: large files may take hours, but a stalled socket
+        // is cancelled after the configured no-progress window.
+        let watchdog_progress = last_progress.clone();
+        let watchdog_cancel = cancel.clone();
+        let idle_timeout = self.config.idle_timeout;
+        let watchdog = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                if watchdog_cancel.is_cancelled() {
+                    break;
                 }
-            };
-            let sender = app.sender.lock().unwrap().clone();
-            let Some(sender) = sender else {
-                app.finish_transfer(id, "failed", "LocalSend sender unavailable");
-                return;
-            };
-            app.mark_transfer_started(id);
-            let status = {
-                let jobs = app.transfers.lock().unwrap();
-                jobs.active.get(&id).map(|j| j.status.clone())
-            };
-            let emit_app = app.clone();
-            let last_emit = Arc::new(std::sync::atomic::AtomicU64::new(0));
-            let last_progress = Arc::new(std::sync::atomic::AtomicU64::new(now_secs()));
-            let progress_clock = last_progress.clone();
-            let progress = move |bytes: u64| {
-                if let Some(status) = &status {
-                    status.lock().unwrap().bytes = bytes;
-                }
-                progress_clock.store(now_secs(), std::sync::atomic::Ordering::Relaxed);
-                let last = last_emit.load(std::sync::atomic::Ordering::Relaxed);
-                if bytes.saturating_sub(last) >= 1024 * 1024 {
-                    last_emit.store(bytes, std::sync::atomic::Ordering::Relaxed);
-                    emit_app.emit("transfer_progress", json!({ "id": id, "bytes": bytes }));
-                }
-            };
-            // Idle watchdog: large files may take hours, but a stalled socket
-            // is cancelled after the configured no-progress window.
-            let watchdog_progress = last_progress.clone();
-            let watchdog_cancel = cancel.clone();
-            let idle_timeout = app.config.idle_timeout;
-            let watchdog = tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    if watchdog_cancel.is_cancelled() {
-                        break;
-                    }
-                    if now_secs().saturating_sub(
-                        watchdog_progress.load(std::sync::atomic::Ordering::Relaxed),
-                    ) >= idle_timeout.as_secs()
-                    {
-                        tracing::warn!("transfer idle timeout; cancelling");
-                        watchdog_cancel.cancel();
-                        break;
-                    }
-                }
-            });
-            let result = sender
-                .send_with(
-                    &work.endpoint,
-                    &work.path,
-                    progress,
-                    cancel.clone(),
-                    app.config.connect_timeout,
-                )
-                .await;
-            watchdog.abort();
-            drop(source_lease);
-            match result {
-                Ok(receipt) => {
-                    app.finish_transfer(
-                        id,
-                        if receipt.protocol_ack { "completed" } else { "rejected" },
-                        if receipt.protocol_ack {
-                            "protocol ACK (not receiver hash)"
-                        } else {
-                            receipt.detail.as_str()
-                        },
-                    );
-                }
-                Err(err) => {
-                    let cancelled = cancel.is_cancelled();
-                    app.finish_transfer(
-                        id,
-                        if cancelled { "cancelled" } else { "failed" },
-                        &err.to_string(),
-                    );
+                if now_secs().saturating_sub(
+                    watchdog_progress.load(std::sync::atomic::Ordering::Relaxed),
+                ) >= idle_timeout.as_secs()
+                {
+                    tracing::warn!("transfer idle timeout; cancelling");
+                    watchdog_cancel.cancel();
+                    break;
                 }
             }
         });
-        true
+        let result = sender
+            .send_with(
+                &work.endpoint,
+                &work.path,
+                progress,
+                cancel.clone(),
+                self.config.connect_timeout,
+            )
+            .await;
+        watchdog.abort();
+        drop(work.lease);
+        match result {
+            Ok(receipt) => {
+                self.finish_transfer(
+                    id,
+                    if receipt.protocol_ack { "completed" } else { "rejected" },
+                    if receipt.protocol_ack {
+                        "protocol ACK (not receiver hash)"
+                    } else {
+                        receipt.detail.as_str()
+                    },
+                );
+            }
+            Err(err) => {
+                let cancelled = cancel.is_cancelled();
+                self.finish_transfer(
+                    id,
+                    if cancelled { "cancelled" } else { "failed" },
+                    &err.to_string(),
+                );
+            }
+        }
     }
 
     fn mark_transfer_started(&self, id: Uuid) {
@@ -2142,6 +2168,8 @@ impl App {
         let mut jobs = self.transfers.lock().unwrap();
         let Some(job) = jobs.active.remove(&id) else { return };
         if job.local_send.is_some() {
+            self.sessions.cancel(id);
+        } else if job.protocol == Protocol::LocalSend {
             self.sessions.finish_transfer(id, outcome);
         }
         {
@@ -2234,11 +2262,15 @@ impl App {
             "local_authorized" | "sending" => {},
             _ => return false,
         }
+        let queued = job.local_send.is_some();
         status.state = "cancelling".into();
         job.cancel.cancel();
         drop(status);
         drop(jobs);
         self.emit("transfer_cancel_requested", json!({ "id": id }));
+        if queued {
+            self.finish_transfer(id, "cancelled", "cancelled before opening source");
+        }
         true
     }
 
@@ -2515,6 +2547,43 @@ mod system_share_tests {
 #[cfg(test)]
 mod discovery_lifecycle_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn queued_localsend_cancellation_and_invalid_batch_release_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(AppConfig {
+            spool_dir: dir.path().join("received"),
+            share_dir: dir.path().join("shared"),
+            ..Default::default()
+        });
+        let key = EndpointKey {
+            protocol: Protocol::LocalSend, service_instance: "A".repeat(64),
+            interface_id: "lan".into(), address: "127.0.0.1".into(), port: 53317, epoch: 1,
+        };
+        let now = now_secs();
+        let source = bridge_core::DiscoverySource::Multicast;
+        let mut cap = bridge_core::Capability::hint(source);
+        cap.status = bridge_core::PeerState::ReadyToOffer;
+        cap.auth = bridge_core::AuthMode::PerSessionConsent;
+        cap.direction = bridge_core::Direction::SendReceive;
+        cap.transport = bridge_core::Transport::Lan;
+        cap.content_kinds = vec![bridge_core::ContentKind::File];
+        app.registry.upsert(bridge_core::Observation {
+            key: key.clone(), source, observed_at: now, expires_at: now + 60,
+            evidence: bridge_core::EvidenceLevel::Resolved, rssi_hint: None,
+        }, cap);
+        let staged = app.stage_file("test.bin", Some(3), axum::body::Body::from("abc")).await.unwrap();
+        let id = staged["id"].as_str().unwrap().to_owned();
+        let (queued, _) = app.queue_send("test.bin", &key, Some(id.clone())).unwrap();
+        assert!(!app.sources.release(&id));
+        assert!(app.cancel_transfer(queued));
+        assert_eq!(app.transfer_status(queued).unwrap()["state"], "cancelled");
+        assert!(!app.sessions.can_send(queued));
+        let files = [("test.bin".into(), Some(id.clone())), ("missing".into(), None)];
+        assert!(app.prepare_batch(&key, files.into_iter()).is_err());
+        assert!(app.transfers.lock().unwrap().active.is_empty());
+        assert!(app.sources.release(&id));
+    }
 
     #[tokio::test]
     async fn discovery_tick_expires_endpoints_without_a_network_change() {
