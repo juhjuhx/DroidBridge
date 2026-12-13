@@ -140,7 +140,7 @@ impl LocalSendDiscovery {
                                 tracing::debug!("LocalSend discovery register reply limit reached");
                             }
                         }
-                        if record_peer(&registry, key) {
+                        if record_peer(&registry, key, &message.alias) {
                             peers_changed();
                         }
                     }
@@ -311,6 +311,7 @@ mod tests {
             peer.observation.key.service_instance,
             local_identity.fingerprint
         );
+        assert_eq!(peer.display_name.as_deref(), Some("replying-fixture"));
         assert_eq!(peer.observation.key.port, 43210);
         let rebound = std::net::UdpSocket::bind(("0.0.0.0", discovery_port));
         assert!(

@@ -20,7 +20,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.97.1 --profile minimal
           sh scripts/fetch-upstream.sh
-          cargo test --locked -p bridge-core -p bridge-adapters -p bridge-daemon --lib -- mdns discovery_lifecycle_tests registry:: route:: localsend_registration peers_api_omits_expired
+          cargo test --locked -p bridge-core -p bridge-adapters -p bridge-daemon --lib -- mdns discovery_lifecycle_tests registry:: route:: announcement_registers_over_tls localsend_registration peers_api_omits_expired
       - name: Verify the management picker with the current daemon
         run: |
           set -euo pipefail

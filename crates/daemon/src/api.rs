@@ -235,6 +235,7 @@ async fn peers(State(app): State<App>) -> Json<Value> {
         .map(|p| {
             json!({
                 "key": p.observation.key,
+                "displayName": p.display_name,
                 "status": p.capability.status,
                 "source": p.observation.source,
                 "expiresAt": p.observation.expires_at,
@@ -945,6 +946,7 @@ mod tests {
             .unwrap()
             .iter()
             .map(|entry| {
+                assert_eq!(entry["displayName"], "fixture-sender");
                 assert_eq!(entry["key"]["service_instance"], peer.fingerprint);
                 assert_eq!(entry["key"]["address"], address);
                 assert_eq!(entry["key"]["interface_id"], interface);

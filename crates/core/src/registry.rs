@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 #[derive(Clone, Debug)]
 pub struct Peer {
+    /// Untrusted discovery label. Never part of route selection or peer identity.
+    pub display_name: Option<String>,
     pub observation: Observation,
     pub capability: Capability,
 }
@@ -40,6 +42,15 @@ impl Registry {
         observation: Observation,
         capability: Capability,
     ) -> bool {
+        self.observe_named(observation, capability, None)
+    }
+
+    pub fn observe_named(
+        &self,
+        observation: Observation,
+        capability: Capability,
+        display_name: Option<String>,
+    ) -> bool {
         if observation.expires_at <= observation.observed_at {
             return false;
         }
@@ -49,12 +60,14 @@ impl Registry {
         let old = self.peers.lock().unwrap().insert(
             observation.key.clone(),
             Peer {
+                display_name: display_name.clone(),
                 observation,
                 capability,
             },
         );
         old.is_none_or(|peer| {
             peer.observation.is_stale(now)
+                || peer.display_name != display_name
                 || peer.observation.source != source
                 || peer.capability.status != status
         })
@@ -197,6 +210,22 @@ mod tests {
             limits: Limits::default(),
             source: DiscoverySource::Mdns,
         }
+    }
+
+    #[test]
+    fn rename_changes_presence_but_ttl_refresh_does_not() {
+        let registry = Registry::new();
+        let endpoint = key(Protocol::LocalSend, "lan", 1);
+        let observe = |at, name: &str| {
+            registry.observe_named(observation(endpoint.clone(), at, 30), ready(), Some(name.into()))
+        };
+        assert!(observe(1, "Studio"));
+        assert!(!observe(2, "Studio"));
+        assert!(observe(3, "客廳"));
+        assert_eq!(registry.len(), 1);
+        let peer = registry.resolve(&endpoint, 32).unwrap();
+        assert_eq!(peer.display_name.as_deref(), Some("客廳"));
+        assert!(registry.resolve(&endpoint, 33).is_err());
     }
 
     #[test]

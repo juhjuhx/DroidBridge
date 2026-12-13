@@ -98,7 +98,7 @@ def verify(page, address, width, screenshots):
     page.evaluate("""() => {
       const key = {protocol:'LocalSend', service_instance:'A'.repeat(64),
         interface_id:'lan', address:'192.0.2.1', port:53317, epoch:1};
-      const peer = {key, status:'ReadyToOffer', evidence:'Resolved', direction:'SendReceive',
+      const peer = {key, displayName:'客廳 <Mac>', status:'ReadyToOffer', evidence:'Resolved', direction:'SendReceive',
         auth:'PerSessionConsent', contentKinds:['File']};
       peer.label = capabilityLabel(peer, []);
       renderTargets([peer, {...peer, direction:'ReceiveOnly'}, {...peer, auth:'None'},
@@ -106,6 +106,8 @@ def verify(page, address, width, screenshots):
     }""")
     target = page.get_by_role("radio")
     expect(target).to_have_count(1)
+    expect(page.locator("#send-endpoint")).to_contain_text("客廳 <Mac>")
+    expect(page.locator("#send-endpoint mac")).to_have_count(0)
     expect(target).not_to_be_checked()
     target.focus()
     target.press("Space")

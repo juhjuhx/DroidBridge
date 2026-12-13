@@ -153,7 +153,7 @@ impl LocalSendReceiver {
                         let changed = {
                             let epoch = registration_epoch.lock().unwrap();
                             peer_endpoint(ip, info.fingerprint, info.port, info.protocol, *epoch)
-                                .is_some_and(|key| record_peer(&registration_registry, key))
+                                .is_some_and(|key| record_peer(&registration_registry, key, &info.alias))
                         };
                         if changed {
                             peers_changed();
@@ -335,9 +335,13 @@ pub(crate) fn peer_endpoint(
 }
 
 /// UDP advertisements and HTTPS register publish the same LocalSend observation.
-pub(crate) fn record_peer(registry: &Registry, key: EndpointKey) -> bool {
+pub(crate) fn record_peer(registry: &Registry, key: EndpointKey, alias: &str) -> bool {
+    // Cap the unauthenticated advertisement and exclude direction overrides.
+    let name: String = alias.trim().chars().filter(|&c| {
+        !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    }).take(64).collect();
     let now = now_secs();
-    registry.upsert_with_presence_change(
+    registry.observe_named(
         Observation {
             key,
             source: DiscoverySource::Multicast,
@@ -358,6 +362,7 @@ pub(crate) fn record_peer(registry: &Registry, key: EndpointKey) -> bool {
             },
             source: DiscoverySource::Multicast,
         },
+        (!name.is_empty()).then_some(name),
     )
 }
 

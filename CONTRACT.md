@@ -98,6 +98,9 @@ flowchart LR
 
 ## LocalSend 設備探索
 
+- UDP 與 HTTPS register 的別名只供顯示。`/api/peers` 的 `displayName` 可為 null，最多 64 個 Unicode 純量值。名稱改變通知 SSE，單純 TTL 延長不重送。相同名稱不能合併端點或充當信任依據。主頁保留指紋摘要、位址和埠，完整路由使用 EndpointKey。
+- Android 前景持有多播鎖，離開前景時釋放。管理頁隱藏滿一個 LocalSend 觀察週期（60 秒）後回到前景，透過既有公告入口重新探索一次，不自動重送或更換收件裝置。
+
 - 群播觀察保留 `announce` 語義。收到 HTTPS `announce: true` 時，回覆 UDP 封包來源及實際公告埠的 `/api/localsend/v2/register`。回覆使用既有 LocalSend 身分及接收埠，TLS 握手先核對公告指紋。單次請求上限一秒，並行上限四筆。
 - `announce: false` 只更新觀察。資料傳輸仍由各自工作、來源租約及接收者同意控制。註冊表示發現，檔案最終落盤以工作結果為準。
 - Runtime 停止時中止公告與在途註冊，等待上游 UDP listener 及本地登錄工作完成。已由管理請求保留的引用在停止後拒絕公告。

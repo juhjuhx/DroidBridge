@@ -86,7 +86,7 @@ function renderTargets(peers, quickShare, unavailable = false) {
     ['SendOnly', 'SendReceive'].includes(p.direction) && p.auth && p.auth !== 'None' &&
     p.contentKinds?.includes('File'));
   const old = new Map([...group.querySelectorAll('input')].map(input => [input.value, input]));
-  for (const {key} of readyPeers) {
+  for (const {key, displayName} of readyPeers) {
     const value = JSON.stringify(key);
     let input = old.get(value);
     if (!input) {
@@ -101,11 +101,14 @@ function renderTargets(peers, quickShare, unavailable = false) {
     old.delete(value);
     const name = key.protocol === 'QuickShare'
       ? quickShare.find(p => p.id === key.service_instance && p.address === key.address && p.port === key.port)?.name
-      : null;
-    const identity = name || key.service_instance;
+      : displayName;
+    const identity = key.service_instance;
     const text = input.nextElementSibling;
-    text.textContent = identity.length > 24 ? identity.slice(0, 12) + '…' + identity.slice(-8) : identity;
-    text.append(node('div', key.protocol + ' · ' + key.address + ':' + key.port, 'hint'));
+    const shortId = identity.length > 24 ? identity.slice(0, 12) + '…' + identity.slice(-8) : identity;
+    text.replaceChildren(node('bdi', name || shortId));
+    const detail = node('div', key.protocol + ' · ' + key.address + ':' + key.port, 'hint');
+    if (name) detail.append(' · ', node('bdi', shortId));
+    text.append(detail);
     text.title = endpointLabel({key});
   }
   for (const input of old.values()) input.parentElement.remove();
