@@ -2101,7 +2101,10 @@ impl App {
                 }
             })
         }).collect();
-        let transfer = sender.send_batch(endpoint, items, cancel.clone(), self.config.connect_timeout,
+        // Timeout stops the I/O without marking the caller's token as user-cancelled.
+        let io = cancel.child_token();
+        let mut expired = false;
+        let transfer = sender.send_batch(endpoint, items, io.clone(), self.config.connect_timeout,
             || clock.store(now_secs(), std::sync::atomic::Ordering::Relaxed),
             |i, receipt| {
                 self.finish_transfer(work[i].0, if receipt.protocol_ack { "completed" } else { "rejected" },
@@ -2110,12 +2113,16 @@ impl App {
         tokio::pin!(transfer);
         loop {
             tokio::select! {
-                result = &mut transfer => return result,
-                _ = tokio::time::sleep(Duration::from_secs(5)), if !cancel.is_cancelled() => {
+                biased;
+                result = &mut transfer => return if expired {
+                    result.map_err(|error| BridgeError::Protocol(format!("LocalSend idle timeout: {error}")))
+                } else { result },
+                _ = tokio::time::sleep(Duration::from_secs(5)), if !io.is_cancelled() => {
                     if now_secs().saturating_sub(clock.load(std::sync::atomic::Ordering::Relaxed))
                         >= self.config.idle_timeout.as_secs() {
                         tracing::warn!("LocalSend session idle timeout");
-                        cancel.cancel();
+                        expired = true;
+                        io.cancel();
                     }
                 }
             }

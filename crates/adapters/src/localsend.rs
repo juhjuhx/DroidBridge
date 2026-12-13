@@ -150,11 +150,18 @@ impl LocalSendReceiver {
         let sender = LocalSendSender::new(identity.clone(), config.alias, port);
         let (end, mut stopped) = oneshot::channel();
         let projection = tokio::spawn(async move {
+            let mut inbound = tokio::task::JoinSet::<()>::new();
             let mut recent = std::collections::HashMap::<EndpointKey, std::time::Instant>::new();
             let mut probes = tokio::task::JoinSet::<(EndpointKey, String, Result<String, BridgeError>)>::new();
             loop {
                 let event = tokio::select! {
                     _ = &mut stopped => break,
+                    Some(result) = inbound.join_next() => {
+                        if let Err(error) = result {
+                            tracing::error!(%error, "LocalSend inbound worker failed");
+                        }
+                        continue;
+                    }
                     Some(result) = probes.join_next() => {
                         match result {
                             Ok((key, alias, Ok(_))) => {
@@ -226,21 +233,26 @@ impl LocalSendReceiver {
                             expires_at,
                             decision: tx,
                         };
-                        let accepted = tokio::select! {
-                            biased;
-                            _ = decision_tx.closed() => continue,
-                            _ = tokio::time::sleep(remaining) => false,
-                            result = async {
-                                if consent_tx.send(request).await.is_err() { return false; }
-                                rx.await.unwrap_or(false)
-                            } => result && now_secs() < expires_at,
-                        };
-                        let decision = if accepted {
-                            PrepareUploadDecisionV2::Accept(files.into_keys().collect())
-                        } else {
-                            PrepareUploadDecisionV2::Decline
-                        };
-                        let _ = decision_tx.send(decision);
+                        // Keep the event loop responsive to outgoing cancellations while
+                        // the user considers an unrelated incoming offer.
+                        let consent_tx = consent_tx.clone();
+                        inbound.spawn(async move {
+                            let accepted = tokio::select! {
+                                biased;
+                                _ = decision_tx.closed() => return,
+                                _ = tokio::time::sleep(remaining) => false,
+                                result = async {
+                                    if consent_tx.send(request).await.is_err() { return false; }
+                                    rx.await.unwrap_or(false)
+                                } => result && now_secs() < expires_at,
+                            };
+                            let decision = if accepted {
+                                PrepareUploadDecisionV2::Accept(files.into_keys().collect())
+                            } else {
+                                PrepareUploadDecisionV2::Decline
+                            };
+                            let _ = decision_tx.send(decision);
+                        });
                     }
                     ServerEventV2::FileUpload {
                         session_id,
@@ -261,7 +273,7 @@ impl LocalSendReceiver {
                                 continue;
                             }
                         };
-                        tokio::spawn(async move {
+                        inbound.spawn(async move {
                             let chunks = futures::stream::unfold(binary_rx, |mut rx| async move {
                                 rx.recv().await.map(|chunk| (Ok::<_, std::io::Error>(chunk), rx))
                             });
@@ -295,6 +307,13 @@ impl LocalSendReceiver {
                 }
             }
             probes.shutdown().await;
+            // Server shutdown closes pending decisions and body channels. Drain
+            // spool writers so partial-file cleanup finishes before stop returns.
+            while let Some(result) = inbound.join_next().await {
+                if let Err(error) = result {
+                    tracing::error!(%error, "LocalSend inbound shutdown failed");
+                }
+            }
         });
 
         Ok(Self {
@@ -538,9 +557,9 @@ impl LocalSendSender {
                 .ok_or(BridgeError::InvalidFilename)?.to_owned();
             files.insert(id.clone(), FileDto {
                 id: id.clone(), file_name, size, file_type: "application/octet-stream".into(),
-                sha256: Some(sha256), preview: None, metadata: None,
+                sha256: Some(sha256.clone()), preview: None, metadata: None,
             });
-            ordered.push((id, path, progress));
+            ordered.push((id, path, progress, size, sha256));
         }
         let register = self.registration(&self.alias);
         // Limit registration, not the total duration of a large upload.
@@ -573,26 +592,73 @@ impl LocalSendSender {
         let response = prepared.response
             .ok_or_else(|| BridgeError::Protocol("missing prepare response".into()))?;
         let mut accepted = Vec::new();
-        for (index, (id, path, progress)) in ordered.into_iter().enumerate() {
+        for (index, (id, path, progress, size, digest)) in ordered.into_iter().enumerate() {
             match response.files.get(&id) {
-                Some(token) if !token.is_empty() => accepted.push((index, id, path, progress, token)),
+                Some(token) if !token.is_empty() => accepted.push((index, id, path, progress, token, size, digest)),
                 _ => finish(index, Receipt { protocol_ack: false, detail: "file declined".into() }),
             }
         }
-        for (index, id, path, progress, token) in accepted {
-            let result = client.upload(
-                ProtocolType::Https, &endpoint.address, endpoint.port, registered.public_key.clone(),
-                &response.session_id, &id, token, FileContent::Path(path), progress, cancel.clone(),
-            ).await;
+        for (index, id, path, progress, token, size, digest) in accepted {
+            // Own the reader in this future. The upstream Path variant detaches
+            // a task that can outlive the job's SourceLease on cancellation.
+            let result = async {
+                let (tx, rx) = mpsc::channel(2);
+                let upload = client.upload(
+                    ProtocolType::Https, &endpoint.address, endpoint.port, registered.public_key.clone(),
+                    &response.session_id, &id, token, FileContent::Stream(rx), progress, cancel.clone(),
+                );
+                tokio::pin!(upload);
+                let produce = async {
+                    let mut source = tokio::fs::File::open(&path).await?;
+                    let changed = || BridgeError::Protocol("source changed after offer".into());
+                    if source.metadata().await?.len() != size { return Err(changed()); }
+                    let mut hash = Sha256::new();
+                    let mut remaining = size;
+                    // Withhold the final chunk and EOF until the offered digest matches.
+                    loop {
+                        let mut chunk = vec![0; remaining.min(128 * 1024) as usize];
+                        source.read_exact(&mut chunk).await?;
+                        hash.update(&chunk);
+                        remaining -= chunk.len() as u64;
+                        if remaining == 0 {
+                            if source.read(&mut [0]).await? != 0 || hex::encode(hash.finalize()) != digest {
+                                return Err(changed());
+                            }
+                            if !chunk.is_empty() {
+                                tx.send(chunk.into()).await.map_err(|_| BridgeError::Protocol("upload closed early".into()))?;
+                            }
+                            return Ok(());
+                        }
+                        tx.send(chunk.into()).await.map_err(|_| BridgeError::Protocol("upload closed early".into()))?;
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err(cancelled()),
+                    reply = &mut upload => Err(BridgeError::Protocol(match reply {
+                        Ok(()) => "receiver acknowledged before end of stream".into(),
+                        Err(error) => format!("upload failed: {error}"),
+                    })),
+                    read = produce => match read {
+                        Err(error) => Err(error),
+                        Ok(()) => {
+                            drop(tx);
+                            upload.await.map_err(|error| BridgeError::Protocol(format!("upload failed: {error}")))
+                        }
+                    },
+                }
+            }.await;
             if let Err(error) = result {
-                match tokio::time::timeout(Duration::from_secs(2), client.cancel(
+                let notification = match tokio::time::timeout(Duration::from_secs(2), client.cancel(
                     ProtocolType::Https, &endpoint.address, endpoint.port, &response.session_id,
                 )).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => tracing::warn!(%e, "remote cancellation failed"),
-                    Err(_) => tracing::warn!("remote cancellation timed out"),
-                }
-                return Err(BridgeError::Protocol(format!("upload failed: {error}")));
+                    Ok(Ok(())) => "cancel request sent".to_string(),
+                    Ok(Err(e)) => format!("cancel request failed: {e}"),
+                    Err(_) => "cancel request timed out".into(),
+                };
+                return Err(BridgeError::Protocol(format!(
+                    "{error}; {notification}; remote cleanup unknown"
+                )));
             }
             finish(index, Receipt {
                 protocol_ack: true,
