@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
+import ssl
 import subprocess
 import tempfile
 from time import monotonic, sleep
@@ -143,7 +144,51 @@ def verify(page, address, width, screenshots):
     print(f"{width}px: {rows} tab rows, 44px touch targets, keyboard focus and live API passed")
 
 
-def verify_local_transfer(browser, source, destination, received):
+def automatic_target(sender, receiver):
+    # Observe the test receiver's certificate independently. Do not supply
+    # its address or fingerprint to discovery, the registry or the send API.
+    port = receiver.evaluate("async () => (await api('/api/status')).localSendPort")
+    pem = ssl.get_server_certificate(("127.0.0.1", port), timeout=3)
+    fingerprint = sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper()
+    target = sender.locator(f'#send-endpoint input[value*="{fingerprint}"]').first
+    expect(target).to_be_visible(timeout=12000)
+    target.check()
+    key = target.evaluate("item => JSON.parse(item.value)")
+    assert key["protocol"] == "LocalSend" and key["service_instance"] == fingerprint
+    assert key["port"] == port and not key["address"].startswith("127.")
+    print(f"Hosted multicast selection, TLS fingerprint matched, port {port}")
+
+
+def verify_automatic_batch(sender, receiver, received):
+    files = {"空檔.txt": b"", "同步-測試.bin": bytes(range(256)) * 71}
+    with sender.expect_file_chooser() as chooser:
+        sender.locator("#drop-zone").click()
+    chooser.value.set_files([{"name": name, "mimeType": "application/octet-stream", "buffer": data}
+                             for name, data in files.items()])
+    for name in files:
+        expect(sender.locator("#selected-files")).to_contain_text(name)
+    sender.locator("#send-form button").click()
+    remaining = set(files)
+    while remaining:
+        card = receiver.locator("#consents .card").first
+        expect(card).to_be_visible(timeout=12000)
+        text = card.inner_text()
+        names = [name for name in remaining if name in text]
+        assert names and all(not (received / name).exists() for name in names)
+        card.get_by_role("button", name="接受").click()
+        expect(receiver.locator("#consents .card").filter(has_text=names[0])).to_have_count(0)
+        for name in names:
+            target = received / name
+            deadline = monotonic() + 10
+            while not target.exists() and monotonic() < deadline:
+                sleep(0.1)
+            digest = sha256(target.read_bytes()).hexdigest()
+            assert digest == sha256(files[name]).hexdigest()
+            print(f"Hosted multicast persisted {name}, {len(files[name])} bytes, SHA256 {digest}")
+            remaining.remove(name)
+
+
+def verify_local_transfer(browser, source, destination, received, reverse_received):
     sender = browser.new_page(viewport={"width": 390, "height": 844})
     receiver = browser.new_page()
     try:
@@ -162,6 +207,9 @@ def verify_local_transfer(browser, source, destination, received):
         }""")
         expect(sender.locator("#target-rescan")).to_be_enabled(timeout=12000)
         assert scans == ["GET"], scans
+        automatic_target(sender, receiver)
+        automatic_target(receiver, sender)
+        verify_automatic_batch(receiver, sender, reverse_received)
         sender.locator("#nav-devices").click()
         sender.locator("#manual-advanced summary").click()
         sender.locator("#manual-ip").fill("127.0.0.1")
@@ -223,7 +271,7 @@ def main():
     parser.add_argument("--chromium", type=Path)
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
-    with endpoint(args) as (address, _), sync_playwright() as playwright:
+    with endpoint(args) as (address, reverse_received), sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium)
         try:
             for width, height in [(320, 700), (390, 844), (848, 390), (1280, 900)]:
@@ -233,7 +281,7 @@ def main():
                 finally:
                     page.close()
             with endpoint(args) as (destination, received):
-                verify_local_transfer(browser, address, destination, received)
+                verify_local_transfer(browser, address, destination, received, reverse_received)
         finally:
             browser.close()
 
