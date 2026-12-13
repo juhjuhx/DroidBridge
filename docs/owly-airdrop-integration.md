@@ -23,3 +23,9 @@
 cargo test --locked -p bridge-adapters --features airdrop --lib airdrop::
 cargo test --locked -p bridge-daemon --features airdrop --lib airdrop::
 ```
+
+## V4.3 預先核對憑證的雙端傳輸
+
+選配 daemon 使用鎖檔內的 tokio-rustls 0.26.6、rustls 0.23.46 與 rcgen 0.14.10。兩個 DropBridge 端點必須先經可信通道取得對方本次身分的 DER 憑證。TLS 1.3 雙向驗證後再逐位元組比對葉憑證。固定 SAN 僅用於名稱檢查，對端身分取決於預先核對的憑證。不可採信 mDNS 提供的憑證或自動信任首次連線。重新產生身分須重新核對。
+
+接收端從握手開始即由現有 Runtime 追蹤，握手上限八秒。關閉時取消未完成握手。驗證通過後仍需使用者同意。CI 使用兩端 TCP loopback，涵蓋錯誤憑證、拒絕、同意、落盤雜湊和關閉。尚未提供裝置配對、Apple 身分認證或實體 AWDL，預設功能維持關閉。

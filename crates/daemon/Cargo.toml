@@ -5,7 +5,7 @@ version.workspace = true
 
 [features]
 default = []
-airdrop = ["bridge-adapters/airdrop", "tokio-util/rt"]
+airdrop = ["bridge-adapters/airdrop", "tokio-util/rt", "dep:tokio-rustls", "dep:rcgen"]
 # Linux BlueZ OBEX Object Push connector; off by default on macOS builds.
 obex-bluez = ["bridge-adapters/obex-bluez"]
 owly-probe = ["bridge-adapters/owly-probe"]
@@ -13,6 +13,8 @@ owly-probe = ["bridge-adapters/owly-probe"]
 quickshare = ["bridge-adapters/quickshare"]
 
 [dependencies]
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"], optional = true }
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring"], optional = true }
 tempfile.workspace = true
 bridge-core = { path = "../core" }
 bridge-adapters = { path = "../adapters" }

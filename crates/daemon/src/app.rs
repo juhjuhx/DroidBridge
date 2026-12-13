@@ -32,6 +32,9 @@ mod guest_access;
 #[cfg(feature = "airdrop")]
 #[path = "airdrop.rs"]
 mod airdrop;
+#[cfg(feature = "airdrop")]
+#[path = "airdrop_tls.rs"]
+pub mod airdrop_tls;
 use std::time::{Duration, Instant};
 #[cfg(feature = "obex-bluez")]
 use tokio::io::AsyncReadExt;
