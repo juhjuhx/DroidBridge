@@ -174,7 +174,8 @@ def verify_automatic_batch(sender, receiver, received):
         expect(card).to_be_visible(timeout=12000)
         text = card.inner_text()
         names = [name for name in remaining if name in text]
-        assert names and all(not (received / name).exists() for name in names)
+        assert set(names) == set(files), "one consent must cover the full batch"
+        assert all(not (received / name).exists() for name in names)
         card.get_by_role("button", name="接受").click()
         expect(receiver.locator("#consents .card").filter(has_text=names[0])).to_have_count(0)
         for name in names:
@@ -222,6 +223,12 @@ def verify_local_transfer(browser, source, destination, received, reverse_receiv
         assert 5 <= len(scans) <= 7, scans
         print("Both automatic selections survived two TTLs", monotonic() - start, len(scans))
         verify_automatic_batch(receiver, sender, reverse_received)
+        verify_automatic_batch(sender, receiver, received)
+        # Release staged sources via the real picker before the manual regression.
+        rows = sender.locator("#selected-files .row")
+        for remaining in (1, 0):
+            rows.first.get_by_role("button", name="移除").click()
+            expect(rows).to_have_count(remaining)
         sender.locator("#nav-devices").click()
         sender.locator("#manual-advanced summary").click()
         sender.locator("#manual-ip").fill("127.0.0.1")

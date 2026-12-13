@@ -80,7 +80,7 @@ flowchart LR
 
 依據 [BlueZ 5.79 審查記錄](docs/05_QA/evidence/p1/obex-bluez-5.79-review.md)。
 
-同一批 LocalSend 檔案共用目的端，逐檔取得同意。接收端一次只接受一個 session，前一檔終止後才啟動下一檔。排隊期間保留來源租約，啟動前重驗原端點。批次準備失敗時取消整批，尚未啟動的檔案可單獨取消。
+同一批 LocalSend 檔案共用一個 v2 session、一次接收同意。傳送前重驗端點，以檔案 ID 對應權杖，逐檔串流並保存各自結果。未取得權杖的檔案不傳送。取消任一進行中項目會停止該 session 的未完成傳輸，已完成項目保留原結果。已建立的 session 不因探索 TTL 到期而改選端點或重新邀請。HTTP 200 僅表示協議確認。
 
 ## Quick Share 出站
 

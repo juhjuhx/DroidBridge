@@ -485,6 +485,22 @@ impl LocalSendSender {
         cancel: tokio_util::sync::CancellationToken,
         connect_timeout: Duration,
     ) -> Result<Receipt, BridgeError> {
+        let mut receipt = None;
+        self.send_batch(endpoint, vec![(path.to_owned(), progress)], cancel, connect_timeout,
+            |_, result| receipt = Some(result)).await?;
+        receipt.ok_or_else(|| BridgeError::Protocol("missing file outcome".into()))
+    }
+
+    /// One v2 offer. File IDs, not names or map iteration order, bind each
+    /// returned token to its source. Only report completed HTTP responses.
+    pub async fn send_batch<P: Fn(u64) + Send + 'static>(
+        &self,
+        endpoint: &EndpointKey,
+        items: Vec<(PathBuf, P)>,
+        cancel: tokio_util::sync::CancellationToken,
+        connect_timeout: Duration,
+        mut finish: impl FnMut(usize, Receipt) + Send,
+    ) -> Result<(), BridgeError> {
         let expected = if endpoint.service_instance.is_empty() {
             None
         } else {
@@ -495,95 +511,87 @@ impl LocalSendSender {
             &self.identity.certificate_pem,
             LsHttpClientVersion::V2,
             expected,
-            Some(connect_timeout),
+            None,
         )
         .map_err(|e| BridgeError::Protocol(e.to_string()))?;
 
-        let token = uuid::Uuid::new_v4().to_string();
-        let register = self.registration(&self.alias);
-        let registered = client
-            .register(
-                ProtocolType::Https,
-                &endpoint.address,
-                endpoint.port,
-                register.clone(),
-            )
-            .await
-            .map_err(|e| BridgeError::Protocol(format!("register failed: {e}")))?;
-
-        let metadata = tokio::fs::metadata(path).await?;
-        let mut source = tokio::fs::File::open(path).await?;
-        let (size, sha256) = hash_stream(&mut source, metadata.len()).await?;
-        drop(source);
-        let file_id = uuid::Uuid::new_v4().to_string();
-        let file_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file")
-            .to_string();
-        let file_dto = FileDto {
-            id: file_id.clone(),
-            file_name,
-            size,
-            file_type: "application/octet-stream".into(),
-            sha256: Some(sha256),
-            preview: None,
-            metadata: None,
-        };
+        let cancelled = || BridgeError::Protocol("send cancelled".into());
         let mut files = HashMap::new();
-        files.insert(file_id.clone(), file_dto);
-        let prepared = match client
-            .prepare_upload(
-                ProtocolType::Https,
-                &endpoint.address,
-                endpoint.port,
-                registered.public_key.clone(),
-                PrepareUploadRequestDto {
-                    info: register,
-                    files,
-                },
-                None,
-                cancel.clone(),
-            )
-            .await
-        {
+        let mut ordered = Vec::with_capacity(items.len());
+        for (path, progress) in items {
+            let (size, sha256) = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(cancelled()),
+                result = async {
+                    let mut source = tokio::fs::File::open(&path).await?;
+                    let size = source.metadata().await?.len();
+                    hash_stream(&mut source, size).await
+                } => result?,
+            };
+            let id = uuid::Uuid::new_v4().to_string();
+            let file_name = path.file_name().and_then(|s| s.to_str())
+                .ok_or(BridgeError::InvalidFilename)?.to_owned();
+            files.insert(id.clone(), FileDto {
+                id: id.clone(), file_name, size, file_type: "application/octet-stream".into(),
+                sha256: Some(sha256), preview: None, metadata: None,
+            });
+            ordered.push((id, path, progress));
+        }
+        let register = self.registration(&self.alias);
+        // Limit registration, not the total duration of a large upload.
+        let registered = tokio::select! {
+            _ = cancel.cancelled() => return Err(cancelled()),
+            result = tokio::time::timeout(connect_timeout, client.register(
+                ProtocolType::Https, &endpoint.address, endpoint.port, register.clone(),
+            )) => result.map_err(|_| BridgeError::Protocol("register timed out".into()))?
+                .map_err(|e| BridgeError::Protocol(format!("register failed: {e}")))?,
+        };
+        let prepared = match client.prepare_upload(
+            ProtocolType::Https, &endpoint.address, endpoint.port, registered.public_key.clone(),
+            PrepareUploadRequestDto { info: register, files }, None, cancel.clone(),
+        ).await {
             Ok(result) => result,
             Err(localsend::http::client::ClientError::StatusCode(error)) if error.status == 403 => {
-                return Ok(Receipt { protocol_ack: false, detail: "receiver rejected offer (403)".into() });
+                for i in 0..ordered.len() {
+                    finish(i, Receipt { protocol_ack: false, detail: "receiver rejected offer (403)".into() });
+                }
+                return Ok(());
             }
             Err(error) => return Err(BridgeError::Protocol(format!("prepare-upload failed: {error}"))),
         };
         if prepared.status_code != 200 {
             return Err(BridgeError::Protocol(format!("prepare-upload status {}", prepared.status_code)));
         }
-        let response = prepared
-            .response
+        let response = prepared.response
             .ok_or_else(|| BridgeError::Protocol("missing prepare response".into()))?;
-        let token_for_file = response
-            .files
-            .get(&file_id)
-            .ok_or_else(|| BridgeError::Protocol("file declined".into()))?;
-
-        client
-            .upload(
-                ProtocolType::Https,
-                &endpoint.address,
-                endpoint.port,
-                registered.public_key,
-                &response.session_id,
-                &file_id,
-                token_for_file,
-                FileContent::Path(path.to_path_buf()),
-                progress,
-                cancel,
-            )
-            .await
-            .map_err(|e| BridgeError::Protocol(format!("upload failed: {e}")))?;
-        let _ = token;
-        Ok(Receipt {
-            protocol_ack: true,
-            detail: "LocalSend v2 upload HTTP 200 (protocol ACK, not receiver hash)".into(),
-        })
+        let mut accepted = Vec::new();
+        for (index, (id, path, progress)) in ordered.into_iter().enumerate() {
+            match response.files.get(&id) {
+                Some(token) if !token.is_empty() => accepted.push((index, id, path, progress, token)),
+                _ => finish(index, Receipt { protocol_ack: false, detail: "file declined".into() }),
+            }
+        }
+        for (index, id, path, progress, token) in accepted {
+            let result = client.upload(
+                ProtocolType::Https, &endpoint.address, endpoint.port, registered.public_key.clone(),
+                &response.session_id, &id, token, FileContent::Path(path), progress, cancel.clone(),
+            ).await;
+            if let Err(error) = result {
+                match tokio::time::timeout(Duration::from_secs(2), client.cancel(
+                    ProtocolType::Https, &endpoint.address, endpoint.port, &response.session_id,
+                )).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::warn!(%e, "remote cancellation failed"),
+                    Err(_) => tracing::warn!("remote cancellation timed out"),
+                }
+                return Err(BridgeError::Protocol(format!("upload failed: {error}")));
+            }
+            finish(index, Receipt {
+                protocol_ack: true,
+                detail: "LocalSend v2 upload HTTP 200 (protocol ACK, not receiver hash)".into(),
+            });
+        }
+        Ok(())
     }
 }
 

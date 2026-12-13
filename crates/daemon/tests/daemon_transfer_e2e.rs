@@ -491,3 +491,70 @@ async fn inbound_batch_and_sender_withdrawal() {
     }
     remote.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_offer_per_batch_and_shutdown_drains_pending_consent() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let temp = tempfile::tempdir().unwrap();
+        let share = temp.path().join("share");
+        let spool = temp.path().join("received");
+        std::fs::create_dir_all(&share).unwrap();
+        std::fs::create_dir_all(&spool).unwrap();
+        std::fs::write(share.join("空.txt"), []).unwrap();
+        std::fs::write(share.join("原檔.bin"), b"abc").unwrap();
+        let app = App::new(app_config(&share, &temp.path().join("sender")));
+        let (consent_tx, mut requests) = mpsc::channel(4);
+        let mut remote = LocalSendReceiver::start(LocalSendReceiverConfig {
+            bind_port: 0, alias: "receiver".into(), spool_root: spool.clone(),
+            registry: Arc::new(Registry::new()), consent_tx, epoch: 1,
+            identity: None, storage: None,
+        }).await.unwrap();
+        *app.sender.lock().unwrap() = Some(LocalSendSender::new(
+            LocalIdentity::generate().unwrap(), "sender".into(), remote.port(),
+        ));
+        let key = app.register_manual_peer(bridge_core::Protocol::LocalSend,
+            "127.0.0.1".into(), remote.port(), None).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/api/send/batch", listener.local_addr().unwrap());
+        let server = tokio::spawn(app.clone().serve_with_listener(listener));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for state in ["rejected", "completed", "cancelled"] {
+            let body = serde_json::json!({"endpoint":key,"items":[{"file":"空.txt"},{"file":"原檔.bin"}]});
+            let reply = client.post(&url).header("x-dropbridge-token","test-token")
+                .header("content-type","application/json").body(body.to_string())
+                .send().await.unwrap().error_for_status().unwrap().text().await.unwrap();
+            let view: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            let jobs = view["jobs"].as_array().unwrap();
+            assert_eq!(jobs.len(), 2);
+            let request = requests.recv().await.unwrap();
+            assert_eq!(request.files.len(), 2);
+            assert_eq!(request.total_bytes, 3);
+            if state == "cancelled" {
+                app.stop_embedded().await;
+            } else {
+                request.decision.send(state == "completed").unwrap();
+            }
+            for job in jobs {
+                let id = uuid::Uuid::parse_str(job["id"].as_str().unwrap()).unwrap();
+                loop {
+                    let status = app.transfer_status(id).unwrap();
+                    if !matches!(status["state"].as_str(), Some("sending" | "local_authorized")) {
+                        assert_eq!(status["state"], state, "{status}");
+                        break;
+                    }
+                    assert_ne!(state, "cancelled", "shutdown returned with active job");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+            assert!(requests.try_recv().is_err());
+            if state == "rejected" {
+                assert_eq!(spool.read_dir().unwrap().count(), 0);
+            } else {
+                assert_eq!(std::fs::read(spool.join("原檔.bin")).unwrap(), b"abc");
+                assert_eq!(spool.join("空.txt").metadata().unwrap().len(), 0);
+            }
+        }
+        server.await.unwrap().unwrap();
+        remote.stop().await;
+    }).await.expect("batch consent or shutdown stalled");
+}
