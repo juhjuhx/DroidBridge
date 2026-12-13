@@ -53,8 +53,18 @@ struct ObexSendBody {
 #[derive(Debug, Deserialize)]
 struct QuickShareSendBody {
     endpoint: String,
-    expected_key: Option<bridge_core::EndpointKey>,
+    expected_key: bridge_core::EndpointKey,
     source_ids: Vec<String>,
+}
+
+#[test]
+fn quickshare_send_requires_selected_endpoint() {
+    for body in [
+        serde_json::json!({"endpoint":"peer","source_ids":["file"]}),
+        serde_json::json!({"endpoint":"peer","source_ids":["file"],"expected_key":null}),
+    ] {
+        assert!(serde_json::from_value::<QuickShareSendBody>(body).is_err());
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -582,7 +592,7 @@ async fn quickshare_send(
 ) -> Response {
     #[cfg(feature = "quickshare")]
     {
-        match app.quickshare_send(&body.endpoint, body.expected_key.as_ref(), body.source_ids).await {
+        match app.quickshare_send(&body.endpoint, &body.expected_key, body.source_ids).await {
             Ok(value) => Json(value).into_response(),
             Err(bridge_core::BridgeError::NoRoute) => StatusCode::CONFLICT.into_response(),
             Err(bridge_core::BridgeError::InvalidFilename) => {
@@ -950,7 +960,7 @@ mod tests {
                 assert_eq!(entry["key"]["service_instance"], peer.fingerprint);
                 assert_eq!(entry["key"]["address"], address);
                 assert_eq!(entry["key"]["interface_id"], interface);
-                assert_eq!(entry["status"], "ReadyToOffer");
+                assert_eq!(entry["status"], "Seen");
                 entry["key"]["port"].as_u64().unwrap()
             })
             .collect::<Vec<_>>();

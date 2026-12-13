@@ -113,11 +113,12 @@ function renderTargets(peers, quickShare, unavailable = false) {
   }
   for (const input of old.values()) input.parentElement.remove();
   group.removeAttribute('aria-busy');
+  updateSend();
   el('target-status').textContent = unavailable ? t('peersUnavailable')
     : current && old.has(current) ? t('targetLost')
     : readyPeers.length ? '' : t(peers.length ? 'detectedOnly' : 'noPeer');
 }
-el('send-endpoint').addEventListener('change', () => { el('target-status').textContent = ''; });
+el('send-endpoint').addEventListener('change', () => { el('target-status').textContent = ''; updateSend(); });
 let selectedSources = [];
 let sourceRevision = 0;
 let nativeSystemShare = false;
@@ -311,6 +312,7 @@ function browserShareData() {
 }
 
 function renderSelected() {
+  updateSend();
   const button = el('system-share');
   button.hidden = !nativeSystemShare && !browserShareData();
   button.disabled = sharing || !selectedSources.length;
@@ -380,14 +382,30 @@ tabs.forEach((tab, index) => {
   });
 });
 
+let submitting = false;
+function selectedPeer() {
+  const key = el('send-endpoint').querySelector(':checked')?.value;
+  return readyPeers.find(peer => JSON.stringify(peer.key) === key);
+}
+function sharedFiles() {
+  return el('send-advanced').open ? el('send-file').value.split(',').map(s => s.trim()).filter(Boolean) : [];
+}
+function updateSend() {
+  const peer = selectedPeer();
+  const manual = peer?.key.protocol === 'LocalSend' && sharedFiles().length;
+  el('send-form').querySelector('button').disabled = submitting || !peer || !(selectedSources.length || manual);
+}
+el('send-file').addEventListener('input', updateSend);
+el('send-advanced').addEventListener('toggle', updateSend);
 el('send-form').addEventListener('submit', async event => {
   event.preventDefault();
   const button = event.currentTarget.querySelector('button[type="submit"]');
   if (button.disabled) return;
-  button.disabled = true;
+  submitting = true;
+  updateSend();
   el('send-result').textContent = t('submittingTransfer');
   try {
-    const peer = readyPeers.find(p => JSON.stringify(p.key) === el('send-endpoint').querySelector(':checked')?.value);
+    const peer = selectedPeer();
     if (!peer) throw new Error(t(readyPeers.length ? 'choosePeer' : 'noPeer'));
     if (peer.key.protocol === 'QuickShare') {
       const source_ids = selectedSources.map(source => source.id);
@@ -401,7 +419,7 @@ el('send-form').addEventListener('submit', async event => {
     }
     const targets = selectedSources.length
       ? selectedSources.map(s => ({ file: s.name, source_id: s.id }))
-      : el('send-file').value.split(',').map(s => s.trim()).filter(Boolean).map(file => ({ file }));
+      : sharedFiles().map(file => ({ file }));
     if (!targets.length) throw new Error(t('noFiles'));
     const result = await api('/api/send/batch', {
       method: 'POST',
@@ -410,7 +428,7 @@ el('send-form').addEventListener('submit', async event => {
     el('send-result').textContent = `${targets.length} file(s): ${t('waiting')} (${result.jobs.map(j => j.id).join(', ')})`;
     refresh();
   } catch (error) { el('send-result').textContent = error.message; }
-  finally { button.disabled = false; }
+  finally { submitting = false; updateSend(); }
 });
 
 for (const [id, path] of [['native-pick', '/api/sources/pick'], ['folder-pick', '/api/sources/pick?folder=true']]) {

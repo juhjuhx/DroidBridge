@@ -81,7 +81,7 @@ flowchart LR
 
 ## Quick Share 出站
 
-- 管理頁隨 `endpoint` 傳送選取時的 `expected_key`。若與目前引擎端點不同（包含網路世代），回傳 HTTP 409，保留來源並要求重新選擇。舊客戶端可省略此欄位，僅依目前端點 ID 查找。LocalSend 與 Quick Share 在取得傳送資源前均由 registry 和路由引擎檢查檔案類型、大小、方向與授權。
+- 管理頁隨 `endpoint` 傳送選取時的 `expected_key`。若與目前引擎端點不同（包含網路世代），回傳 HTTP 409，保留來源並要求重新選擇。缺少 expected_key 或傳入 null 時由 JSON 解碼拒絕。LocalSend 與 Quick Share 在取得傳送資源前均由 registry 和路由引擎檢查檔案類型、大小、方向與授權。
 
 - 共用發送表單選擇活躍 Quick Share 端點，提交對應來源 ID。選配引擎的端點 ID、位址和埠須與 registry 快照吻合。
 - Quick Share API 受理後回傳工作 `id`。同一 ID 在 TransferJobs 快照與 SSE 使用。取消採用現有工作入口，等候中的工作可直接終結，進入引擎的工作依引擎結果處理。
@@ -106,7 +106,7 @@ flowchart LR
 - Runtime 停止時中止公告與在途註冊，等待上游 UDP listener 及本地登錄工作完成。已由管理請求保留的引用在停止後拒絕公告。
 - 網路 watch 比對每張介面的完整 IPv4、IPv6 位址集合。偵測到實際變更或系統恢復時，先停止舊 UDP 探索，再用同一 LocalSend 身分及實際接收埠重綁定。沒有可用介面時回報 discovery_failed，下一次網路變更再嘗試。Runtime 停止會等候 watcher，避免退出途中發布新一代服務。
 - `network_changed` 與 `network_resumed` 在撤下受影響的舊世代後發布。管理頁重新讀取 `/api/peers` 並清除失效的選擇，使用者須明確選擇另一個目標。
-- UDP 公告與 HTTPS register 更新同一份 LocalSend Registry。端點新增、重新出現或能力狀態變動後發出 `localsend_peers_changed`，管理頁以 `/api/peers` 更新清單。單純延長 TTL 沿用目前畫面。
+- UDP 公告與入站 HTTPS register 只建立 Seen，不能覆蓋或延長有效的可用端點。主動 TLS register 成功且指紋一致後才標示 ReadyToOffer。新入站提示僅反向確認一次，並行上限四筆。端點新增、重新出現或能力狀態變動後發出 `localsend_peers_changed`，管理頁以 `/api/peers` 更新清單。單純延長 TTL 沿用目前畫面。
 - `/api/scan` 的 `announced` 代表 LocalSend 公告流程是否走完。設備清單以 `/api/peers` 為準，可傳送資格仍需端點證據及使用者同意。
 
 依據 [LocalSend discovery](crates/adapters/src/localsend_discovery.rs) 與 [LocalSend v2.2](https://github.com/localsend/protocol/blob/main/README.md#31-multicast-udp-default)。

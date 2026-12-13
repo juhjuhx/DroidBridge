@@ -38,17 +38,22 @@
       </details>
       <div id="selected-files" class="grid"></div>
       <form id="send-form">
-        <label>檔名 <input id="send-file" placeholder="demo.txt"></label>
-        <button type="submit">發送</button>
+        <button type="submit" disabled>傳送</button>
       </form>
       <p id="send-result" class="hint" role="status"></p>
       <button id="system-share" hidden>系統分享</button>
+      <details id="send-advanced">
+      <summary>進階操作 · 共用資料夾與瀏覽器連結</summary>
+      <label>共用資料夾檔名（僅限 LocalSend，未選檔時使用）
+        <input id="send-file" form="send-form" placeholder="以逗號分隔檔名">
+      </label>
       <form id="share-form">
         <h3>建立瀏覽器分享連結</h3>
         <label>選擇已匯入的單一檔案 <select id="share-source" required></select></label>
         <button type="submit">建立連結</button>
       </form>
       <div id="share-result"></div>
+      </details>
     </div>
     <div class="card">
       <h2>佇列與進度</h2>
@@ -76,7 +81,7 @@
     <div id="qs-status"></div>
   </div>
   <div class="card">
-    <h2>手動連線</h2>
+    <details id="manual-advanced"><summary>進階操作 · 手動連線</summary>
     <form id="manual-form">
       <label>IP <input id="manual-ip" placeholder="192.168.1.20" required></label>
       <label>連接埠 <input id="manual-port" type="number" value="53317" required></label>
@@ -84,6 +89,7 @@
       <button type="submit">加入 target</button>
     </form>
     <p id="manual-result" class="hint"></p>
+    </details>
   </div>
 </section>
 

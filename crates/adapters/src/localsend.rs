@@ -71,6 +71,7 @@ pub struct LocalSendReceiverConfig {
 
 pub struct LocalSendReceiver {
     handle: ServerHandle,
+    projection: Option<(oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
     identity: LocalIdentity,
     stop_tx: Option<oneshot::Sender<()>>,
     registry: Arc<Registry>,
@@ -104,7 +105,7 @@ impl LocalSendReceiver {
             event_tx,
         };
         let info = ClientInfo {
-            alias: config.alias,
+            alias: config.alias.clone(),
             version: PROTOCOL_VERSION_V2.to_string(),
             device_model: None,
             device_type: Some(DeviceType::Desktop),
@@ -146,17 +147,48 @@ impl LocalSendReceiver {
         let consent_tx = config.consent_tx.clone();
         let storage = config.storage.clone();
 
-        tokio::spawn(async move {
-            while let Some(event) = event_rx.recv().await {
+        let sender = LocalSendSender::new(identity.clone(), config.alias, port);
+        let (end, mut stopped) = oneshot::channel();
+        let projection = tokio::spawn(async move {
+            let mut probes = tokio::task::JoinSet::<(EndpointKey, String, Result<String, BridgeError>)>::new();
+            loop {
+                let event = tokio::select! {
+                    _ = &mut stopped => break,
+                    Some(result) = probes.join_next() => {
+                        match result {
+                            Ok((key, alias, Ok(_))) => {
+                                let epoch = registration_epoch.lock().unwrap();
+                                if key.epoch == *epoch && record_peer(&registration_registry, key, &alias, true) {
+                                    peers_changed();
+                                }
+                            }
+                            Ok((_, _, Err(error))) => tracing::debug!(%error, "reverse registration failed"),
+                            Err(error) => tracing::warn!(%error, "registration task failed"),
+                        }
+                        continue;
+                    }
+                    event = event_rx.recv() => match event {
+                        Some(event) => event,
+                        None => break,
+                    }
+                };
                 match event {
                     ServerEventV2::Register { ip, info } => {
-                        let changed = {
-                            let epoch = registration_epoch.lock().unwrap();
-                            peer_endpoint(ip, info.fingerprint, info.port, info.protocol, *epoch)
-                                .is_some_and(|key| record_peer(&registration_registry, key, &info.alias))
-                        };
-                        if changed {
+                        let epoch = registration_epoch.lock().unwrap();
+                        let Some(key) = peer_endpoint(ip, info.fingerprint, info.port, info.protocol, *epoch)
+                            else { continue };
+                        // An inbound register does not prove the advertised listener.
+                        // Only a new hint gets a reverse check, preventing register loops.
+                        if record_peer(&registration_registry, key.clone(), &info.alias, false) {
                             peers_changed();
+                            if probes.len() < 4 {
+                                let sender = sender.clone();
+                                probes.spawn(async move {
+                                    let result = sender.probe(&key.address, key.port, &sender.alias,
+                                        Some(key.service_instance.clone()), Duration::from_secs(1)).await;
+                                    (key, info.alias, result)
+                                });
+                            }
                         }
                     }
                     ServerEventV2::PrepareUpload {
@@ -247,11 +279,12 @@ impl LocalSendReceiver {
                     }
                 }
             }
+            probes.shutdown().await;
         });
 
-        let _ = port;
         Ok(Self {
             handle,
+            projection: Some((end, projection)),
             identity,
             stop_tx: Some(stop_tx),
             registry: config.registry,
@@ -293,6 +326,12 @@ impl LocalSendReceiver {
             let _ = tx.send(());
         }
         self.handle.wait_stopped().await;
+        if let Some((end, task)) = self.projection.take() {
+            let _ = end.send(());
+            if let Err(error) = task.await {
+                tracing::warn!(%error, "LocalSend event processor failed");
+            }
+        }
     }
 
     pub async fn cancel_session(&self, session_id: &str) -> bool {
@@ -335,7 +374,7 @@ pub(crate) fn peer_endpoint(
 }
 
 /// UDP advertisements and HTTPS register publish the same LocalSend observation.
-pub(crate) fn record_peer(registry: &Registry, key: EndpointKey, alias: &str) -> bool {
+pub(crate) fn record_peer(registry: &Registry, key: EndpointKey, alias: &str, confirmed: bool) -> bool {
     // Cap the unauthenticated advertisement and exclude direction overrides.
     let name: String = alias.trim().chars().filter(|&c| {
         !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -347,11 +386,11 @@ pub(crate) fn record_peer(registry: &Registry, key: EndpointKey, alias: &str) ->
             source: DiscoverySource::Multicast,
             observed_at: now,
             expires_at: now + 60,
-            evidence: EvidenceLevel::Resolved,
+            evidence: if confirmed { EvidenceLevel::Resolved } else { EvidenceLevel::Seen },
             rssi_hint: None,
         },
         Capability {
-            status: PeerState::ReadyToOffer,
+            status: if confirmed { PeerState::ReadyToOffer } else { PeerState::Seen },
             direction: Direction::SendReceive,
             auth: bridge_core::AuthMode::PerSessionConsent,
             transport: Transport::Lan,

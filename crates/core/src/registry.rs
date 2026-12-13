@@ -57,7 +57,13 @@ impl Registry {
         let now = observation.observed_at;
         let source = observation.source;
         let status = capability.status;
-        let old = self.peers.lock().unwrap().insert(
+        let mut peers = self.peers.lock().unwrap();
+        // Hints cannot replace or prolong a live, proven transport.
+        if status == PeerState::Seen && peers.get(&observation.key).is_some_and(|old|
+            old.capability.is_ready() && !old.observation.is_stale(now)) {
+            return false;
+        }
+        let old = peers.insert(
             observation.key.clone(),
             Peer {
                 display_name: display_name.clone(),
@@ -226,6 +232,19 @@ mod tests {
         let peer = registry.resolve(&endpoint, 32).unwrap();
         assert_eq!(peer.display_name.as_deref(), Some("客廳"));
         assert!(registry.resolve(&endpoint, 33).is_err());
+    }
+
+    #[test]
+    fn hints_neither_downgrade_nor_extend_confirmed_endpoints() {
+        let registry = Registry::new();
+        let endpoint = key(Protocol::LocalSend, "lan", 1);
+        let mut hint = ready();
+        hint.status = PeerState::Seen;
+        assert!(registry.observe_named(observation(endpoint.clone(), 1, 10), ready(), None));
+        assert!(!registry.observe_named(observation(endpoint.clone(), 9, 60), hint.clone(), None));
+        assert!(registry.resolve(&endpoint, 10).unwrap().capability.is_ready());
+        assert!(registry.observe_named(observation(endpoint.clone(), 11, 60), hint, None));
+        assert!(!registry.resolve(&endpoint, 12).unwrap().capability.is_ready());
     }
 
     #[test]

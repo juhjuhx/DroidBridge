@@ -152,7 +152,7 @@ async fn check_daemon_transfer(scope: Option<u32>) {
             .unwrap();
         let result = tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                if let Some(peer) = sender.registry.peers().into_iter().next() {
+                if let Some(peer) = sender.registry.peers().into_iter().find(|p| p.capability.is_ready()) {
                     return peer;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;

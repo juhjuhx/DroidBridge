@@ -1675,7 +1675,7 @@ impl App {
     pub async fn quickshare_send(
         &self,
         endpoint_id: &str,
-        expected: Option<&EndpointKey>,
+        expected: &EndpointKey,
         source_ids: Vec<String>,
     ) -> Result<Value, BridgeError> {
         use bridge_adapters::quickshare::QsOutcome;
@@ -1692,7 +1692,7 @@ impl App {
             let state = map.get(endpoint_id).ok_or(BridgeError::NoRoute)?;
             (state.info.clone(), state.key.clone())
         };
-        if expected.is_some_and(|selected| selected != &key) {
+        if expected != &key {
             return Err(BridgeError::NoRoute);
         }
         let mut paths = Vec::with_capacity(source_ids.len());
@@ -2010,7 +2010,7 @@ impl App {
                 return;
             }
             // Revalidate after consent: the network may have changed.
-            if app.registry.resolve(&work.endpoint, now_secs()).is_err() {
+            if !app.registry.resolve(&work.endpoint, now_secs()).is_ok_and(|peer| peer.capability.is_ready()) {
                 app.finish_transfer(id, "failed", "endpoint expired before transfer");
                 return;
             }
@@ -3003,7 +3003,7 @@ mod quickshare_send_tests {
         let key = quickshare_peer(&app, listener.local_addr().unwrap().port());
         let staged = app.stage_file("active.bin", Some(3), axum::body::Body::from("abc")).await.unwrap();
         let source = staged["id"].as_str().unwrap().to_owned();
-        let response = app.quickshare_send("peer", None, vec![source.clone()]).await.unwrap();
+        let response = app.quickshare_send("peer", &key, vec![source.clone()]).await.unwrap();
         let id = Uuid::parse_str(response["id"].as_str().unwrap()).unwrap();
         let (_peer, _) = tokio::time::timeout(Duration::from_secs(4), listener.accept()).await.unwrap().unwrap();
         assert_eq!(app.transfer_status(id).unwrap()["state"], "sending");
@@ -3032,15 +3032,15 @@ mod quickshare_send_tests {
         let mut events = app.events.subscribe();
 
         assert_eq!(app.quickshare_status()["running"], false);
-        assert!(matches!(app.quickshare_send("peer", None, vec![source.clone()]).await, Err(BridgeError::NoRoute)));
+        assert!(matches!(app.quickshare_send("peer", &key, vec![source.clone()]).await, Err(BridgeError::NoRoute)));
         let mut run = QuickShareRun::new(&app.shutdown);
         run.ready = true;
         *app.qs_run.lock().unwrap() = Some(run);
         let mut previous = key.clone();
         previous.epoch += 1;
-        assert!(matches!(app.quickshare_send("peer", Some(&previous), vec![source.clone()]).await,
+        assert!(matches!(app.quickshare_send("peer", &previous, vec![source.clone()]).await,
             Err(BridgeError::NoRoute)));
-        let result = app.quickshare_send("peer", Some(&key), vec![source.clone()]).await.unwrap();
+        let result = app.quickshare_send("peer", &key, vec![source.clone()]).await.unwrap();
         let id = Uuid::parse_str(result["id"].as_str().expect("accepted Quick Share job ID")).unwrap();
         assert_eq!(app.transfer_status(id).unwrap()["state"], "local_authorized");
         assert!(!app.sources.release(&source));
