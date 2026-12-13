@@ -82,6 +82,8 @@ flowchart LR
 
 同一批 LocalSend 檔案共用一個 v2 session、一次接收同意。傳送前重驗端點，以檔案 ID 對應權杖，逐檔串流並保存各自結果。未取得權杖的檔案不傳送。取消任一進行中項目會停止該 session 的未完成傳輸，已完成項目保留原結果。已建立的 session 不因探索 TTL 到期而改選端點或重新邀請。HTTP 200 僅表示協議確認。
 
+送出端的 cancelled 表示本機中止傳送，無法保證對端已刪除部分內容。以 macOS LocalSend CLI 1.19.0 作接收端的 TLS 同機測試中，傳送途中取消後，接收目錄在 CLI 正常退出後仍留有未完整檔案。請在接收端核對大小與雜湊後再使用。
+
 ## Quick Share 出站
 
 - 選配 RQS 的 LAN 端點需有完整 mDNS 服務、有效 IP、非零埠及明確在場事件。只有 ID 的移除事件立即撤銷路由。相同服務重複觀察僅延長 30 秒有效期，重新出現須重新選取。以名稱組成 ID 的 BLE 提示不作為 LAN 傳送身分。
@@ -111,7 +113,7 @@ flowchart LR
 - Runtime 停止時中止公告與在途註冊，等待上游 UDP listener 及本地登錄工作完成。已由管理請求保留的引用在停止後拒絕公告。
 - 網路 watch 比對每張介面的完整 IPv4、IPv6 位址集合。偵測到實際變更或系統恢復時，先停止舊 UDP 探索，再用同一 LocalSend 身分及實際接收埠重綁定。沒有可用介面時回報 discovery_failed，下一次網路變更再嘗試。Runtime 停止會等候 watcher，避免退出途中發布新一代服務。
 - `network_changed` 與 `network_resumed` 在撤下受影響的舊世代後發布。管理頁重新讀取 `/api/peers` 並清除失效的選擇，使用者須明確選擇另一個目標。
-- UDP 公告與入站 HTTPS register 只建立 Seen，不能覆蓋或延長有效的可用端點。主動 TLS register 成功且指紋一致後才標示 ReadyToOffer。新入站提示僅反向確認一次，並行上限四筆。端點新增、重新出現或能力狀態變動後發出 `localsend_peers_changed`，管理頁以 `/api/peers` 更新清單。單純延長 TTL 沿用目前畫面。
+- UDP 公告與入站 HTTPS register 只建立 Seen，不能覆蓋或延長有效的可用端點。主動 TLS register 成功且指紋一致後才標示 ReadyToOffer。反向探測並行上限四筆，同一 EndpointKey 在五秒內不重複排入，最多保留 64 筆近期嘗試。成功確認後十五秒內不回探。若前次失敗或忙碌，後續相同提示可再次觸發探測。端點新增、重新出現或能力狀態變動後發出 `localsend_peers_changed`，管理頁以 `/api/peers` 更新清單。單純延長 TTL 沿用目前畫面。
 - `/api/scan` 的 `announced` 代表 LocalSend 公告流程是否走完。設備清單以 `/api/peers` 為準，可傳送資格仍需端點證據及使用者同意。
 
 依據 [LocalSend discovery](crates/adapters/src/localsend_discovery.rs) 與 [LocalSend v2.2](https://github.com/localsend/protocol/blob/main/README.md#31-multicast-udp-default)。
