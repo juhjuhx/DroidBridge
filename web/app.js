@@ -6,6 +6,7 @@ const I18N = {
   'zh-TW': {
     send: '發送', devices: '附近裝置', guest: 'Guest', settings: '設定', history: '記錄', transfer: '傳輸',
     waiting: '等待遠端接收同意', noPeer: '請先探索或加入目標', choosePeer: '請選擇目標', rescan: '重新探索', stop: '停止分享',
+    nearbyTargets: '附近可傳送的裝置', targetLost: '原目標已失效，請重新選擇。', detectedOnly: '已偵測到裝置，目前沒有可傳送的目標。',
     peersEmpty: '目前沒有已探索的裝置。', peersUnavailable: '暫時無法載入附近裝置。',
     transfersEmpty: '目前沒有傳輸工作。', consentsEmpty: '目前沒有待同意的請求。', historyEmpty: '目前沒有傳輸記錄。',
     listUnavailable: '暫時無法讀取資料。連線恢復後將重新同步。', transferProgress: '傳輸進度',
@@ -21,6 +22,7 @@ const I18N = {
   en: {
     send: 'Send', devices: 'Nearby devices', guest: 'Guest', settings: 'Settings', history: 'History', transfer: 'Transfer',
     waiting: 'Waiting for remote consent', noPeer: 'Discover or add a target first', choosePeer: 'Select a target', rescan: 'Rescan', stop: 'Stop sharing',
+    nearbyTargets: 'Available nearby devices', targetLost: 'Target unavailable. Select again.', detectedOnly: 'Devices detected, none ready to receive.',
     peersEmpty: 'No devices discovered yet.', peersUnavailable: 'Nearby devices could not be loaded.',
     transfersEmpty: 'There are no transfers.', consentsEmpty: 'No requests are waiting for consent.', historyEmpty: 'There is no transfer history.',
     listUnavailable: 'Could not load this list. It will update after reconnection.', transferProgress: 'Transfer progress',
@@ -74,6 +76,44 @@ function capabilityLabel(p, activeQuickSharePeers) {
 function t(key) { return (I18N[lang] || I18N['zh-TW'])[key] || key; }
 
 let readyPeers = [];
+
+function renderTargets(peers, quickShare, unavailable = false) {
+  const group = el('send-endpoint');
+  const current = group.querySelector(':checked')?.value;
+  el('target-heading').textContent = t('nearbyTargets');
+  readyPeers = peers.filter(p => p.label === 'READY_TO_SEND' &&
+    ['SendOnly', 'SendReceive'].includes(p.direction) && p.auth && p.auth !== 'None' &&
+    p.contentKinds?.includes('File'));
+  const old = new Map([...group.querySelectorAll('input')].map(input => [input.value, input]));
+  for (const {key} of readyPeers) {
+    const value = JSON.stringify(key);
+    let input = old.get(value);
+    if (!input) {
+      input = node('input');
+      input.type = 'radio';
+      input.name = 'recipient';
+      input.value = value;
+      const label = node('label');
+      label.append(input, node('span'));
+      group.append(label);
+    }
+    old.delete(value);
+    const name = key.protocol === 'QuickShare'
+      ? quickShare.find(p => p.id === key.service_instance && p.address === key.address && p.port === key.port)?.name
+      : null;
+    const identity = name || key.service_instance;
+    const text = input.nextElementSibling;
+    text.textContent = identity.length > 24 ? identity.slice(0, 12) + '…' + identity.slice(-8) : identity;
+    text.append(node('div', key.protocol + ' · ' + key.address + ':' + key.port, 'hint'));
+    text.title = endpointLabel({key});
+  }
+  for (const input of old.values()) input.parentElement.remove();
+  group.removeAttribute('aria-busy');
+  el('target-status').textContent = unavailable ? t('peersUnavailable')
+    : current && old.has(current) ? t('targetLost')
+    : readyPeers.length ? '' : t(peers.length ? 'detectedOnly' : 'noPeer');
+}
+el('send-endpoint').addEventListener('change', () => { el('target-status').textContent = ''; });
 let selectedSources = [];
 let sourceRevision = 0;
 let nativeSystemShare = false;
@@ -163,13 +203,7 @@ async function refresh() {
     const peers = (peerData.peers || []).map(peer => ({
       ...peer, label: capabilityLabel(peer, qsRunning ? (qsData.peers || []) : []),
     }));
-    readyPeers = peers.filter(peer => peer.label === 'READY_TO_SEND');
-    const select = el('send-endpoint');
-    const current = select.value;
-    const prompt = new Option(t(readyPeers.length ? 'choosePeer' : 'noPeer'), '');
-    prompt.disabled = true;
-    select.replaceChildren(prompt, ...readyPeers.map(p => new Option(endpointLabel(p), JSON.stringify(p.key))));
-    select.value = readyPeers.some(p => JSON.stringify(p.key) === current) ? current : '';
+    renderTargets(peers, qsData.peers || []);
     const cards = peers.map(p => {
       const card = node('div', null, 'card');
       card.append(node('strong', endpointLabel(p)),
@@ -250,6 +284,7 @@ async function refresh() {
       ...(consentData.history || []).map(h =>
         node('div', `incoming ${h.sender} · ${h.files.join(', ')} · ${h.decision}`, 'row'))], 'historyEmpty');
   } catch (error) {
+    renderTargets([], [], true);
     el('connection').textContent = controller.signal.aborted ? t('snapshotTimeout') : `error: ${error.message}`;
     for (const id of ['peers', 'transfers', 'consents', 'history']) {
       if (el(id).hasAttribute('aria-busy')) {
@@ -348,14 +383,14 @@ el('send-form').addEventListener('submit', async event => {
   button.disabled = true;
   el('send-result').textContent = t('submittingTransfer');
   try {
-    const peer = readyPeers.find(p => JSON.stringify(p.key) === el('send-endpoint').value);
+    const peer = readyPeers.find(p => JSON.stringify(p.key) === el('send-endpoint').querySelector(':checked')?.value);
     if (!peer) throw new Error(t(readyPeers.length ? 'choosePeer' : 'noPeer'));
     if (peer.key.protocol === 'QuickShare') {
       const source_ids = selectedSources.map(source => source.id);
       if (!source_ids.length) throw new Error(t('noFiles'));
       const result = await api('/api/quickshare/send', {
         method: 'POST',
-        body: JSON.stringify({ endpoint: peer.key.service_instance, source_ids }),
+        body: JSON.stringify({ endpoint: peer.key.service_instance, expected_key: peer.key, source_ids }),
       });
       el('send-result').textContent = `Quick Share · ${t('queued')} · ${result.endpoint}`;
       return;

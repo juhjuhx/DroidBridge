@@ -2,10 +2,10 @@ name: Native discovery regression
 on:
   push:
     branches: [main, 'native-airdrop/**']
-    paths: ['crates/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'scripts/fetch-upstream.sh', 'scripts/upstream/**', '.github/workflows/discovery.yml']
+    paths: ['crates/**', 'web/**', 'scripts/test-webui-navigation.py', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'scripts/fetch-upstream.sh', 'scripts/upstream/**', '.github/workflows/discovery.yml']
   pull_request:
     branches: [main]
-    paths: ['crates/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'scripts/fetch-upstream.sh', 'scripts/upstream/**', '.github/workflows/discovery.yml']
+    paths: ['crates/**', 'web/**', 'scripts/test-webui-navigation.py', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'scripts/fetch-upstream.sh', 'scripts/upstream/**', '.github/workflows/discovery.yml']
 permissions:
   contents: read
 jobs:
@@ -21,6 +21,13 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal
           sh scripts/fetch-upstream.sh
           cargo test --locked -p bridge-core -p bridge-adapters -p bridge-daemon --lib -- mdns discovery_lifecycle_tests registry:: route::
+      - name: Verify the management picker with the current daemon
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bridge-daemon
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/pip" install playwright==1.60.0
+          "$RUNNER_TEMP/browser/bin/python" scripts/test-webui-navigation.py target/debug/bridge-daemon --chromium "$(command -v google-chrome)"
       - name: Verify pinned AirDrop codec and receive path
         run: |
           set -euo pipefail

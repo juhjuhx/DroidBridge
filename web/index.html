@@ -22,6 +22,9 @@
 <section id="tab-transfer" class="tab-panel" role="tabpanel" aria-labelledby="nav-transfer" tabindex="0">
   <div class="grid-2">
     <div class="card">
+      <h2 id="target-heading">附近可傳送的裝置</h2>
+      <div id="send-endpoint" role="radiogroup" aria-labelledby="target-heading" class="grid" aria-busy="true"></div>
+      <p id="target-status" class="hint" role="status">正在探索附近裝置…</p>
       <h2>選擇要傳送的檔案</h2>
       <p class="hint">選擇檔案後，可傳給附近裝置，或建立瀏覽器下載連結。</p>
       <button type="button" id="drop-zone" class="card">選擇或拖入檔案（可多選）</button>
@@ -34,7 +37,6 @@
       <div id="selected-files" class="grid"></div>
       <form id="send-form">
         <label>檔名 <input id="send-file" placeholder="demo.txt"></label>
-        <label>目標 <select id="send-endpoint"></select></label>
         <button type="submit">發送</button>
       </form>
       <p id="send-result" class="hint" role="status"></p>

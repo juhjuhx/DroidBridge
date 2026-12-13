@@ -76,3 +76,13 @@ pre { white-space: pre-wrap; word-break: break-word; max-height: 22rem; overflow
   .tabs { margin-bottom: .4rem; }
   .card { margin-bottom: .5rem; }
 }
+
+#send-endpoint { max-height: 32vh; overflow-y: auto; }
+#send-endpoint label {
+  display: flex; align-items: center; gap: .65rem; min-height: 44px;
+  border: 1px solid var(--line); border-radius: .75rem; padding: .5rem;
+  margin: 0; cursor: pointer; overflow-wrap: anywhere;
+}
+#send-endpoint input { width: 1.25rem; height: 1.25rem; flex: none; accent-color: var(--accent); }
+#send-endpoint label:has(:checked) { border-color: var(--accent); }
+#send-endpoint label:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }

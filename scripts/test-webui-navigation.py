@@ -89,6 +89,32 @@ def verify(page, address, width, screenshots):
     if screenshots:
         screenshots.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=screenshots / f"webui-{width}.png", full_page=True)
+    # Isolated DOM regression only. Never submit a fixture to the live daemon.
+    page.evaluate("""() => {
+      const key = {protocol:'LocalSend', service_instance:'A'.repeat(64),
+        interface_id:'lan', address:'192.0.2.1', port:53317, epoch:1};
+      const peer = {key, status:'ReadyToOffer', evidence:'Resolved', direction:'SendReceive',
+        auth:'PerSessionConsent', contentKinds:['File']};
+      peer.label = capabilityLabel(peer, []);
+      renderTargets([peer, {...peer, direction:'ReceiveOnly'}, {...peer, auth:'None'},
+        {...peer, contentKinds:['Text']}, {...peer, label:'DISCOVERED_ONLY'}], []);
+    }""")
+    target = page.get_by_role("radio")
+    expect(target).to_have_count(1)
+    expect(target).not_to_be_checked()
+    target.focus()
+    target.press("Space")
+    expect(target).to_be_checked()
+    page.evaluate("renderTargets(readyPeers, [])")
+    expect(target).to_be_focused()
+    expect(target).to_be_checked()
+    assert page.locator("body").evaluate("el => el.scrollWidth <= window.innerWidth")
+    page.evaluate("renderTargets(readyPeers.map(p => ({...p,key:{...p.key,epoch:2}})), [])")
+    expect(target).not_to_be_checked()
+    expect(page.locator("#target-status")).to_contain_text("原目標已失效")
+    page.evaluate("renderTargets([], [], true)")
+    expect(target).to_have_count(0)
+    expect(page.locator("#target-status")).to_contain_text("暫時無法載入")
     if width == 320:
         page.evaluate("location.hash = ''")
         page.reload(wait_until="domcontentloaded")
