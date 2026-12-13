@@ -100,6 +100,10 @@ def verify(page, address, width, screenshots):
         interface_id:'lan', address:'192.0.2.1', port:53317, epoch:1};
       const peer = {key, displayName:'客廳 <Mac>', status:'ReadyToOffer', evidence:'Resolved', direction:'SendReceive',
         auth:'PerSessionConsent', contentKinds:['File']};
+      const qs = {...peer, key:{...key, protocol:'QuickShare'}};
+      const engine = {id:key.service_instance, address:key.address, port:key.port, epoch:2};
+      if (capabilityLabel(qs, [engine]) !== 'DISCOVERED_ONLY') throw Error('stale Quick Share generation');
+      if (capabilityLabel(qs, [{...engine, epoch:1}]) !== 'READY_TO_SEND') throw Error('live Quick Share generation');
       peer.label = capabilityLabel(peer, []);
       renderTargets([peer, {...peer, direction:'ReceiveOnly'}, {...peer, auth:'None'},
         {...peer, contentKinds:['Text']}, {...peer, label:'DISCOVERED_ONLY'}], []);

@@ -81,6 +81,8 @@ flowchart LR
 
 ## Quick Share 出站
 
+- 選配 RQS 的 LAN 端點需有完整 mDNS 服務、有效 IP、非零埠及明確在場事件。只有 ID 的移除事件立即撤銷路由。相同服務重複觀察僅延長 30 秒有效期，重新出現須重新選取。以名稱組成 ID 的 BLE 提示不作為 LAN 傳送身分。
+
 - 管理頁隨 `endpoint` 傳送選取時的 `expected_key`。若與目前引擎端點不同（包含網路世代），回傳 HTTP 409，保留來源並要求重新選擇。缺少 expected_key 或傳入 null 時由 JSON 解碼拒絕。LocalSend 與 Quick Share 在取得傳送資源前均由 registry 和路由引擎檢查檔案類型、大小、方向與授權。
 
 - 共用發送表單選擇活躍 Quick Share 端點，提交對應來源 ID。選配引擎的端點 ID、位址和埠須與 registry 快照吻合。

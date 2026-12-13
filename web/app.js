@@ -65,7 +65,7 @@ function capabilityLabel(p, activeQuickSharePeers) {
   if (p.key.protocol === 'QuickShare') {
     const { service_instance, address, port } = p.key;
     const active = activeQuickSharePeers.some(peer =>
-      peer.id === service_instance && peer.address === address && peer.port === port);
+      peer.id === service_instance && peer.address === address && peer.port === port && peer.epoch === p.key.epoch);
     return active && p.status === 'ReadyToOffer' ? 'READY_TO_SEND' : 'DISCOVERED_ONLY';
   }
   if (p.key.protocol !== 'LocalSend') return 'DISCOVERED_ONLY';

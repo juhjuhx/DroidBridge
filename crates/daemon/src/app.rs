@@ -238,7 +238,6 @@ pub(crate) struct QsReceiveState {
 pub(crate) struct QsEndpointState {
     info: bridge_adapters::quickshare::EndpointInfo,
     key: EndpointKey,
-    last_seen: Instant,
 }
 
 #[cfg(feature = "quickshare")]
@@ -503,6 +502,10 @@ impl App {
                 }
                 app.expire_discovery_peers();
                 if resumed || !changed.is_empty() {
+                    #[cfg(feature = "quickshare")]
+                    for (_, peer) in app.qs_endpoints.lock().unwrap().drain() {
+                        app.registry.remove(&peer.key);
+                    }
                     app.rebind_mdns().await;
                     if let Some(config) = &mut local_send {
                         config.epoch += 1;
@@ -594,6 +597,9 @@ impl App {
 
     pub(crate) fn expire_discovery_peers(&self) {
         let expired = self.registry.prune(now_secs());
+        #[cfg(feature = "quickshare")]
+        self.qs_endpoints.lock().unwrap().retain(|_, peer|
+            self.registry.resolve(&peer.key, now_secs()).is_ok());
         if expired != 0 {
             self.emit("peers_expired", json!({ "count": expired }));
         }
@@ -1452,48 +1458,7 @@ impl App {
                     } => endpoint,
                 };
                 if let Some(endpoint) = endpoint {
-                    use bridge_core::{DiscoverySource, EvidenceLevel, Observation};
-                    let key = bridge_adapters::quickshare::endpoint_key(&endpoint, 1);
-                    let endpoint_id = key.service_instance.clone();
-                    let now = now_secs();
-                    discover_app.registry.upsert(
-                        Observation {
-                            key: key.clone(),
-                            source: DiscoverySource::Mdns,
-                            observed_at: now,
-                            expires_at: now + 30,
-                            evidence: EvidenceLevel::Resolved,
-                            rssi_hint: None,
-                        },
-                        bridge_adapters::quickshare::capability(),
-                    );
-                    let previous = discover_app.qs_endpoints.lock().unwrap().insert(
-                        endpoint_id.clone(),
-                        QsEndpointState {
-                            info: endpoint,
-                            key: key.clone(),
-                            last_seen: Instant::now(),
-                        },
-                    );
-                    if let Some(previous) = previous {
-                        if previous.key != key {
-                            discover_app.registry.remove(&previous.key);
-                        }
-                    }
-                    discover_app.emit("quickshare_endpoint", json!({ "id": endpoint_id }));
-                }
-                let stale: Vec<String> = discover_app
-                    .qs_endpoints
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter(|(_, state)| state.last_seen.elapsed() > Duration::from_secs(90))
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                for id in stale {
-                    if let Some(peer) = discover_app.qs_endpoints.lock().unwrap().remove(&id) {
-                        discover_app.registry.remove(&peer.key);
-                    }
+                    discover_app.observe_quickshare(endpoint);
                 }
             }
         });
@@ -1508,6 +1473,55 @@ impl App {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
         self.finish_quickshare_stop(&mut slot, &run, deadline).await?;
         Err(BridgeError::Protocol("Quick Share start cancelled".into()))
+    }
+
+    #[cfg(feature = "quickshare")]
+    fn observe_quickshare(&self, endpoint: bridge_adapters::quickshare::EndpointInfo) {
+        use bridge_core::{DiscoverySource, EvidenceLevel, Observation};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+        let mut key = bridge_adapters::quickshare::endpoint_key(&endpoint, 0);
+        let id = key.service_instance.clone();
+        let mut peers = self.qs_endpoints.lock().unwrap();
+        // Pinned RQS removes a service with just its ID. Its BLE ID is
+        // derived from a display name and cannot identify a LAN recipient.
+        if endpoint.present != Some(true) || endpoint.ble_addr.is_some()
+            || endpoint.id.is_empty() || endpoint.fullname.is_empty() || key.port == 0
+            || !key.address.parse::<std::net::IpAddr>().is_ok_and(|ip| !ip.is_unspecified() && !ip.is_multicast())
+        {
+            if let Some(old) = peers.remove(&id) {
+                self.registry.remove(&old.key);
+                drop(peers);
+                self.emit("quickshare_endpoint", json!({"id": id}));
+            }
+            return;
+        }
+
+        let now = now_secs();
+        let mut changed = true;
+        if let Some(old) = peers.get(&id) {
+            key.epoch = old.key.epoch;
+            if key == old.key && endpoint.fullname == old.info.fullname
+                && self.registry.resolve(&key, now).is_ok() {
+                changed = old.info.name != endpoint.name;
+            } else {
+                self.registry.remove(&old.key);
+                key.epoch = 0;
+            }
+        }
+        if key.epoch == 0 {
+            key.epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        }
+        self.registry.upsert(Observation {
+            key: key.clone(), source: DiscoverySource::Mdns, observed_at: now,
+            expires_at: now + 30, evidence: EvidenceLevel::Resolved, rssi_hint: None,
+        }, bridge_adapters::quickshare::capability());
+        peers.insert(id.clone(), QsEndpointState { info: endpoint, key });
+        drop(peers);
+        if changed {
+            self.emit("quickshare_endpoint", json!({"id": id}));
+        }
     }
 
     #[cfg(feature = "quickshare")]
@@ -1653,13 +1667,14 @@ impl App {
             .lock()
             .unwrap()
             .values()
-            .filter(|_| running)
+            .filter(|peer| running && self.registry.resolve(&peer.key, now_secs()).is_ok())
             .map(|state| {
                 json!({
                     "id": state.key.service_instance,
                     "name": state.info.name,
                     "address": state.key.address,
                     "port": state.key.port,
+                    "epoch": state.key.epoch,
                 })
             })
             .collect();
@@ -2887,6 +2902,36 @@ mod quickshare_send_tests {
     use bridge_core::{DiscoverySource, EvidenceLevel, Observation};
 
     #[tokio::test]
+    async fn withdrawal_and_reappearance_require_new_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = quickshare_app(dir.path());
+        let peer = EndpointInfo {
+            id: "192.0.2.1:9876".into(), fullname: "phone._tcp.local.".into(),
+            present: Some(true), ip: Some("192.0.2.1".into()), port: Some("9876".into()),
+            ..Default::default()
+        };
+        let mut events = app.events.subscribe();
+        app.observe_quickshare(peer.clone());
+        let original = app.qs_endpoints.lock().unwrap()[&peer.id].key.clone();
+        assert!(app.file_route(&original, 1).is_ok());
+        events.try_recv().unwrap();
+        app.observe_quickshare(peer.clone());
+        assert!(events.try_recv().is_err());
+        app.observe_quickshare(EndpointInfo { id: peer.id.clone(), ..Default::default() });
+        assert!(app.file_route(&original, 1).is_err());
+        assert!(app.qs_endpoints.lock().unwrap().is_empty());
+        events.try_recv().unwrap();
+        app.observe_quickshare(EndpointInfo { port: Some("0".into()), ..peer.clone() });
+        app.observe_quickshare(EndpointInfo { ble_addr: Some("test".into()), ..peer.clone() });
+        assert!(app.qs_endpoints.lock().unwrap().is_empty());
+        app.observe_quickshare(peer.clone());
+        let current = app.qs_endpoints.lock().unwrap()[&peer.id].key.clone();
+        assert_ne!(original, current);
+        assert!(app.file_route(&original, 1).is_err());
+        assert!(app.file_route(&current, 1).is_ok());
+    }
+
+    #[tokio::test]
     async fn queued_quickshare_job_can_cancel_and_releases_source() {
         assert_queued_quickshare_job_cancels(false).await;
     }
@@ -2978,7 +3023,7 @@ mod quickshare_send_tests {
             expires_at: now + 30, evidence: EvidenceLevel::Resolved, rssi_hint: None,
         }, capability());
         app.qs_endpoints.lock().unwrap().insert("peer".into(), QsEndpointState {
-            info, key: key.clone(), last_seen: Instant::now(),
+            info, key: key.clone(),
         });
         key
     }
