@@ -81,6 +81,7 @@ function renderTargets(peers, quickShare, unavailable = false) {
   const group = el('send-endpoint');
   const current = group.querySelector(':checked')?.value;
   el('target-heading').textContent = t('nearbyTargets');
+  el('target-rescan').textContent = t('rescan');
   readyPeers = peers.filter(p => p.label === 'READY_TO_SEND' &&
     ['SendOnly', 'SendReceive'].includes(p.direction) && p.auth && p.auth !== 'None' &&
     p.contentKinds?.includes('File'));
@@ -638,22 +639,32 @@ el('stop-guest').onclick = async () => {
     updateHotspotControls();
   }
 };
-el('rescan').onclick = async event => {
-  const button = event.currentTarget;
-  const feedback = el('discovery-feedback');
-  button.disabled = true;
-  feedback.hidden = false;
-  feedback.textContent = t('scanning');
+async function rescan() {
+  const buttons = [el('rescan'), el('target-rescan')];
+  if (stopped || buttons[0].disabled) return;
+  const notices = [el('discovery-feedback'), el('target-scan-feedback')];
+  for (const button of buttons) button.disabled = true;
+  const show = text => {
+    for (const notice of notices) {
+      notice.hidden = false;
+      notice.textContent = text;
+    }
+  };
+  show(t('scanning'));
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 10000);
   try {
-    const result = await api('/api/scan');
-    feedback.textContent = t(result.announced ? 'scanDone' : 'scanUnavailable');
+    const result = await api('/api/scan', { signal: controller.signal });
+    show(t(result.announced ? 'scanDone' : 'scanUnavailable'));
     await refresh();
   } catch (error) {
-    feedback.textContent = `${t('scanFailed')} ${error.message}`;
+    show(t('scanFailed') + ' ' + error.message);
   } finally {
-    button.disabled = false;
+    clearTimeout(deadline);
+    for (const button of buttons) button.disabled = false;
   }
-};
+}
+el('rescan').onclick = el('target-rescan').onclick = rescan;
 
 el('qs-start').onclick = async () => {
   try { await api('/api/quickshare/start', { method: 'POST' }); await refresh(); }
@@ -718,3 +729,18 @@ refresh();
 stream();
 window.addEventListener('pagehide', disconnectStream);
 window.addEventListener('pageshow', event => { if (event.persisted) stream(); });
+
+// Android can keep the daemon alive while the foreground multicast lock
+// is released. After a LocalSend observation lifetime, request one new burst.
+let hiddenAt;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    return;
+  }
+  if (hiddenAt === undefined || stopped) return;
+  const elapsed = Date.now() - hiddenAt;
+  hiddenAt = undefined;
+  refresh();
+  if (elapsed >= 60000) rescan();
+});

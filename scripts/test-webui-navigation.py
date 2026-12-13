@@ -2,6 +2,8 @@
 """Check the checkout's WebUI against a previously verified daemon build."""
 
 import argparse
+from contextlib import contextmanager
+from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
@@ -29,7 +31,7 @@ def wait_for_endpoint(descriptor, daemon):
     raise RuntimeError("daemon management endpoint was not available")
 
 
-def verify(page, address, width, screenshots):
+def open_management(page, address):
     def serve_checkout(route):
         path, content_type = STATIC[urlsplit(route.request.url).path]
         route.fulfill(path=ROOT / "web" / path, content_type=content_type)
@@ -41,6 +43,9 @@ def verify(page, address, width, screenshots):
     expect(page.locator("#connection")).to_have_text("connected")
     expect(page.locator("#peers")).not_to_have_attribute("aria-busy", "true")
 
+
+def verify(page, address, width, screenshots):
+    open_management(page, address)
     file_action = page.get_by_role("button", name="選擇或拖入檔案（可多選）")
     for scheme in ("light", "dark"):
         page.emulate_media(color_scheme=scheme)
@@ -123,12 +128,60 @@ def verify(page, address, width, screenshots):
     print(f"{width}px: {rows} tab rows, 44px touch targets, keyboard focus and live API passed")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("daemon", type=Path)
-    parser.add_argument("--chromium", type=Path)
-    parser.add_argument("--screenshots", type=Path)
-    args = parser.parse_args()
+def verify_local_transfer(browser, source, destination, received):
+    sender = browser.new_page(viewport={"width": 390, "height": 844})
+    receiver = browser.new_page()
+    try:
+        open_management(sender, source)
+        open_management(receiver, destination)
+        port = receiver.evaluate("async () => (await api('/api/status')).localSendPort")
+        assert isinstance(port, int) and port > 0
+        # Exercise one actual announcement on return after the observation TTL.
+        # Only elapsed background time is simulated. No fake discovery result.
+        scans = []
+        sender.on("request", lambda req: scans.append(req.method) if urlsplit(req.url).path == "/api/scan" else None)
+        sender.evaluate("""() => {
+            hiddenAt = Date.now() - 61000;
+            document.dispatchEvent(new Event('visibilitychange'));
+            document.getElementById('rescan').click();
+        }""")
+        expect(sender.locator("#target-rescan")).to_be_enabled(timeout=12000)
+        assert scans == ["GET"], scans
+        sender.locator("#nav-devices").click()
+        sender.locator("#manual-ip").fill("127.0.0.1")
+        sender.locator("#manual-port").fill(str(port))
+        sender.locator("#manual-form button").click()
+        expect(sender.locator("#manual-result")).to_contain_text("probe OK")
+        sender.locator("#nav-transfer").click()
+        recipient = sender.locator("#send-endpoint label").filter(has_text=f"127.0.0.1:{port}")
+        expect(recipient).to_have_count(1)
+        recipient.click()
+        expect(recipient.get_by_role("radio")).to_be_checked()
+        name = "原檔-測試.bin"
+        payload = bytes(range(256)) * 259
+        with sender.expect_file_chooser() as chooser:
+            sender.locator("#drop-zone").click()
+        chooser.value.set_files({"name": name, "mimeType": "application/octet-stream", "buffer": payload})
+        expect(sender.locator("#selected-files")).to_contain_text(name)
+        sender.locator("#send-form button").click()
+        offer = receiver.locator("#consents .card").filter(has_text=name)
+        expect(offer).to_have_count(1, timeout=12000)
+        target = received / name
+        assert not target.exists()
+        offer.get_by_role("button", name="接受").click()
+        deadline = monotonic() + 10
+        while not target.exists() and monotonic() < deadline:
+            sleep(0.1)
+        digest = sha256(target.read_bytes()).hexdigest()
+        assert digest == sha256(payload).hexdigest()
+        print(f"LocalSend manual loopback, two daemons, explicit consent, {len(payload)} bytes, SHA256 {digest}")
+    finally:
+        receiver.close()
+        sender.close()
+
+
+@contextmanager
+def endpoint(args):
     with tempfile.TemporaryDirectory(prefix="dropbridge-webui-") as temporary:
         home = Path(temporary)
         data = home / "Library/Application Support" if os.uname().sysname == "Darwin" else home
@@ -137,16 +190,7 @@ def main():
         with subprocess.Popen([args.daemon.resolve(), "serve", "--port", "0"], env=env,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as daemon:
             try:
-                address = wait_for_endpoint(descriptor, daemon)
-                with sync_playwright() as playwright:
-                    browser = playwright.chromium.launch(executable_path=args.chromium)
-                    for width, height in [(320, 700), (390, 844), (848, 390), (1280, 900)]:
-                        page = browser.new_page(viewport={"width": width, "height": height})
-                        try:
-                            verify(page, address, width, args.screenshots)
-                        finally:
-                            page.close()
-                    browser.close()
+                yield wait_for_endpoint(descriptor, daemon), data / "DropBridge/received"
             finally:
                 if daemon.poll() is None:
                     daemon.terminate()
@@ -154,6 +198,27 @@ def main():
                         daemon.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         daemon.kill()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("daemon", type=Path)
+    parser.add_argument("--chromium", type=Path)
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
+    with endpoint(args) as (address, _), sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=args.chromium)
+        try:
+            for width, height in [(320, 700), (390, 844), (848, 390), (1280, 900)]:
+                page = browser.new_page(viewport={"width": width, "height": height})
+                try:
+                    verify(page, address, width, args.screenshots)
+                finally:
+                    page.close()
+            with endpoint(args) as (destination, received):
+                verify_local_transfer(browser, address, destination, received)
+        finally:
+            browser.close()
 
 
 if __name__ == "__main__":
