@@ -150,6 +150,7 @@ impl LocalSendReceiver {
         let sender = LocalSendSender::new(identity.clone(), config.alias, port);
         let (end, mut stopped) = oneshot::channel();
         let projection = tokio::spawn(async move {
+            let mut recent = std::collections::HashMap::<EndpointKey, std::time::Instant>::new();
             let mut probes = tokio::task::JoinSet::<(EndpointKey, String, Result<String, BridgeError>)>::new();
             loop {
                 let event = tokio::select! {
@@ -178,18 +179,28 @@ impl LocalSendReceiver {
                         let Some(key) = peer_endpoint(ip, info.fingerprint, info.port, info.protocol, *epoch)
                             else { continue };
                         // An inbound register does not prove the advertised listener.
-                        // Only a new hint gets a reverse check, preventing register loops.
                         if record_peer(&registration_registry, key.clone(), &info.alias, false) {
                             peers_changed();
-                            if probes.len() < 4 {
-                                let sender = sender.clone();
-                                probes.spawn(async move {
-                                    let result = sender.probe(&key.address, key.port, &sender.alias,
-                                        Some(key.service_instance.clone()), Duration::from_secs(1)).await;
-                                    (key, info.alias, result)
-                                });
-                            }
                         }
+                        // A repeated hint may be our first chance after saturation
+                        // or a failed handshake. Suppress reciprocal register loops.
+                        let now = now_secs();
+                        if probes.len() >= 4 || registration_registry.resolve(&key, now).is_ok_and(|peer|
+                            peer.capability.is_ready() && now.saturating_sub(peer.observation.observed_at) < 15
+                        ) {
+                            continue;
+                        }
+                        recent.retain(|_, at| at.elapsed() < Duration::from_secs(5));
+                        if recent.len() >= 64 || recent.contains_key(&key) {
+                            continue;
+                        }
+                        recent.insert(key.clone(), std::time::Instant::now());
+                        let sender = sender.clone();
+                        probes.spawn(async move {
+                            let result = sender.probe(&key.address, key.port, &sender.alias,
+                                Some(key.service_instance.clone()), Duration::from_secs(1)).await;
+                            (key, info.alias, result)
+                        });
                     }
                     ServerEventV2::PrepareUpload {
                         session_id,

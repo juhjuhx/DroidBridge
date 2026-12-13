@@ -209,6 +209,18 @@ def verify_local_transfer(browser, source, destination, received, reverse_receiv
         assert scans == ["GET"], scans
         automatic_target(sender, receiver)
         automatic_target(receiver, sender)
+        # Keep the original selections through two real registry lifetimes.
+        # No manual scan, reselection or simulated clock during this interval.
+        selected = "#send-endpoint input:checked"
+        original = [page.locator(selected).input_value() for page in (sender, receiver)]
+        start = monotonic()
+        while monotonic() - start < 125:
+            sender.wait_for_timeout(5000)
+            for page, key in zip((sender, receiver), original):
+                assert page.locator(selected).count() == 1
+                assert page.locator(selected).input_value() == key
+        assert 5 <= len(scans) <= 7, scans
+        print("Both automatic selections survived two TTLs", monotonic() - start, len(scans))
         verify_automatic_batch(receiver, sender, reverse_received)
         sender.locator("#nav-devices").click()
         sender.locator("#manual-advanced summary").click()

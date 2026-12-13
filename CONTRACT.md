@@ -38,6 +38,7 @@ flowchart LR
 - `GET /api/events` 在落後時送 `resync`。呼叫端重新拉取快照。資料要由管理 API 與協議證據支持。
 - 從管理介面儲存的裝置名稱，在 Runtime 下次啟動時作為 LocalSend 接收、探索與送出所使用的共同名稱。已在途的操作維持其啟動時的 LocalSend 名稱。
 - LocalSend 探索重新綁定時，UDP 公告與接收的 HTTPS register 使用新網路世代。先清除前世代的 LocalSend 群播觀察，保留手動對端、其他協議和活動傳輸。
+- 管理頁可見時每約 25 秒沿用公告流程，隱藏時暫停。只有成功核對 TLS 指紋的探測可更新 60 秒可傳送期限。相同提示可在失敗或忙碌後重新觸發有限反向探測。
 
 依據 [API routes](crates/daemon/src/api.rs) 與 [共用 WebUI](web/app.js)。
 

@@ -660,12 +660,15 @@ el('stop-guest').onclick = async () => {
     updateHotspotControls();
   }
 };
-async function rescan() {
+let lastAnnouncement = Date.now();
+async function rescan(automatic = false) {
   const buttons = [el('rescan'), el('target-rescan')];
   if (stopped || buttons[0].disabled) return;
+  lastAnnouncement = Date.now();
   const notices = [el('discovery-feedback'), el('target-scan-feedback')];
   for (const button of buttons) button.disabled = true;
   const show = text => {
+    if (automatic === true) return;
     for (const notice of notices) {
       notice.hidden = false;
       notice.textContent = text;
@@ -679,7 +682,8 @@ async function rescan() {
     show(t(result.announced ? 'scanDone' : 'scanUnavailable'));
     await refresh();
   } catch (error) {
-    show(t('scanFailed') + ' ' + error.message);
+    if (automatic === true) console.warn('Discovery refresh failed', error.message);
+    else show(t('scanFailed') + ' ' + error.message);
   } finally {
     clearTimeout(deadline);
     for (const button of buttons) button.disabled = false;
@@ -743,7 +747,12 @@ function stream() {
   };
   source.onopen = () => { el('connection').textContent = 'connected'; refresh(); };
   source.onerror = () => { el('connection').textContent = 'reconnecting…'; };
-  reconnectPoll = setInterval(() => { if (source && source.readyState !== EventSource.OPEN) refresh(); }, 5000);
+  reconnectPoll = setInterval(() => {
+    if (document.hidden) return;
+    if (source && source.readyState !== EventSource.OPEN) refresh();
+    // Two opportunities to renew pinned evidence within each 60s TTL.
+    if (Date.now() - lastAnnouncement >= 24000) rescan(true);
+  }, 5000);
 }
 
 refresh();
@@ -763,5 +772,5 @@ document.addEventListener('visibilitychange', () => {
   const elapsed = Date.now() - hiddenAt;
   hiddenAt = undefined;
   refresh();
-  if (elapsed >= 60000) rescan();
+  if (elapsed >= 24000 || Date.now() - lastAnnouncement >= 24000) rescan(true);
 });
