@@ -707,25 +707,38 @@ impl LocalSendSender {
                     },
                 }
             };
-            let result = tokio::select! {
-                biased;
-                _ = remote.cancelled() => {
-                    cancel.cancel();
-                    return Err(BridgeError::Protocol("receiver cancelled; remote cleanup unknown".into()));
-                }
-                result = attempt => result,
-            };
-            if let Err(error) = result {
-                let notification = match tokio::time::timeout(Duration::from_secs(2), client.cancel(
+            // Closing the body and notifying the sender use separate TLS connections.
+            // Keep the authenticated binding live through the existing cleanup deadline.
+            let upload_and_cleanup = async {
+                let error = match attempt.await {
+                    Ok(()) => return Ok(()),
+                    Err(error) => error,
+                };
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+                let notification = match tokio::time::timeout_at(deadline, client.cancel(
                     ProtocolType::Https, &endpoint.address, endpoint.port, &response.session_id,
                 )).await {
                     Ok(Ok(())) => "cancel request sent".to_string(),
                     Ok(Err(e)) => format!("cancel request failed: {e}"),
                     Err(_) => "cancel request timed out".into(),
                 };
-                return Err(BridgeError::Protocol(format!(
+                if !cancel.is_cancelled() {
+                    tokio::select! {
+                        _ = cancel.cancelled() => {},
+                        _ = tokio::time::sleep_until(deadline) => {},
+                    }
+                }
+                Err(BridgeError::Protocol(format!(
                     "{error}; {notification}; remote cleanup unknown"
-                )));
+                )))
+            };
+            tokio::select! {
+                biased;
+                _ = remote.cancelled(), if !cancel.is_cancelled() => {
+                    cancel.cancel();
+                    return Err(BridgeError::Protocol("receiver cancelled; remote cleanup unknown".into()));
+                }
+                result = upload_and_cleanup => result?,
             }
             finish(index, Receipt {
                 protocol_ack: true,
@@ -819,9 +832,11 @@ mod integrity_tests {
             let valid = client(&peer.identity);
             valid.cancel(ProtocolType::Https, "127.0.0.1", local.port(), "other").await.unwrap();
             assert!(!stop.is_cancelled());
-            valid.cancel(ProtocolType::Https, "127.0.0.1", local.port(), &id).await.unwrap();
-            stop.cancelled().await;
+            // Use the product cancellation path. The body can close before the callback.
             assert!(peer.cancel_session(&id).await);
+            stop.cancelled().await;
+            // A late duplicate must not resurrect the retired binding.
+            valid.cancel(ProtocolType::Https, "127.0.0.1", local.port(), &id).await.unwrap();
         };
         let (result, ()) = tokio::time::timeout(Duration::from_secs(20), async {
             tokio::join!(send, control)
