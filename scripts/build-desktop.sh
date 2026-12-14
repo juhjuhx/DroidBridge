@@ -15,7 +15,7 @@ case "$(uname -m)" in
 esac
 . "$ROOT/scripts/build-env.sh"
 dropbridge_build_env "$ROOT" "$OS-$ARCH" "artifacts/releases/0.1.0-preview/$OS-$ARCH"
-cargo build -p bridge-daemon --release --locked
+dropbridge_run cargo build -p bridge-daemon --release --locked
 D=$DROPBRIDGE_OUTPUT_DIR
 mkdir -p "$D"
 cp "$CARGO_TARGET_DIR/release/bridge-daemon" "$D/"

@@ -17,13 +17,13 @@ case "$ABI/$MODE" in
   *) echo 'usage: build-android.sh [arm64-v8a|x86_64] [app|upgrade-pair]' >&2; exit 2;;
 esac
 export DROPBRIDGE_ANDROID_ABI=$ABI
-rustup target add "$target"
+dropbridge_target "$target"
 command -v cargo-ndk >/dev/null 2>&1 || { echo "需要已安裝的 cargo-ndk" >&2; exit 1; }
 
 JNI=$DROPBRIDGE_ANDROID_JNI
 mkdir -p "$JNI/$ABI"
 cd "$ROOT"
-cargo ndk -t "$ABI" --platform 26 -o "$JNI" \
+dropbridge_run cargo ndk -t "$ABI" --platform 26 -o "$JNI" \
   build -p dropbridge-mobile --release --features android-jni --locked
 
 file "$JNI/$ABI/libdropbridge_mobile.so" | grep -q "ELF 64-bit.*$machine" || {
@@ -37,7 +37,7 @@ OUT=$DROPBRIDGE_OUTPUT_DIR
 mkdir -p "$OUT"
 build_apk() {
   name=$1; shift
-  ./gradlew assembleDebug --no-daemon --max-workers=2 \
+  dropbridge_run ./gradlew assembleDebug --no-daemon --max-workers=2 \
     "-Djava.io.tmpdir=$TMPDIR" --project-cache-dir "$DROPBRIDGE_GRADLE_PROJECT_CACHE" \
     "-Pkotlin.project.persistent.dir=$DROPBRIDGE_GRADLE_PROJECT_CACHE/kotlin" "$@"
   test -f "$APK"

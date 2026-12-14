@@ -14,8 +14,8 @@ esac
 dropbridge_build_env "$ROOT" "$PLATFORM" "artifacts/releases/0.1.0-preview/$PLATFORM"
 PROFILE=${DROPBRIDGE_BUILD_PROFILE:-release}
 case "$PROFILE" in
-  release) cargo build -p bridge-daemon --release --locked ;;
-  debug) cargo build -p bridge-daemon --locked ;;
+  release) dropbridge_run cargo build -p bridge-daemon --release --locked ;;
+  debug) dropbridge_run cargo build -p bridge-daemon --locked ;;
   *) echo "unsupported Cargo profile: $PROFILE" >&2; exit 1 ;;
 esac
 OUT=$DROPBRIDGE_OUTPUT_DIR
@@ -25,7 +25,7 @@ cp "$CARGO_TARGET_DIR/$PROFILE/bridge-daemon" "$D/MacOS/bridge-daemon"
 cp platform/macos/DropBridge.app/Contents/Info.plist "$D/Info.plist"
 cp platform/macos/ShareHelper.swift "$D/Resources/"
 cp platform/macos/DropBridge.icns "$D/Resources/DropBridge.icns"
-swiftc -O "$D/Resources/ShareHelper.swift" -o "$D/Resources/DropBridgeShareHelper"
+dropbridge_run swiftc -O "$D/Resources/ShareHelper.swift" -o "$D/Resources/DropBridgeShareHelper"
 rm -f "$D/Resources/ShareHelper.swift"
 # Single canonical launcher source; no post-build editing required.
 cp "$ROOT/platform/macos/DropBridge.app/Contents/MacOS/launch" "$D/MacOS/launch"

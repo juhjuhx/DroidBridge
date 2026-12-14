@@ -14,8 +14,8 @@ export PATH="$TOOLS/mingw-bin:$PATH"
 
 cd "$ROOT"
 source_sha=$(python3 scripts/source_sha.py --print-only)
-rustup target add x86_64-pc-windows-gnu
-cargo build -p bridge-daemon --locked --target x86_64-pc-windows-gnu
+dropbridge_target x86_64-pc-windows-gnu
+dropbridge_run cargo build -p bridge-daemon --locked --target x86_64-pc-windows-gnu
 
 OUT=$DROPBRIDGE_OUTPUT_DIR
 mkdir -p "$OUT"
