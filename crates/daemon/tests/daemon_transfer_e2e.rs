@@ -366,6 +366,19 @@ async fn inbound_batch_and_sender_withdrawal() {
             })
             .await
             .expect("body reader acquired storage");
+            // A different TLS client on the same loopback address knows the ID.
+            let other = LocalIdentity::generate().unwrap();
+            let pem = format!("{}\n{}", other.certificate_pem, other.private_key_pem);
+            let stranger = reqwest::Client::builder()
+                .identity(reqwest::Identity::from_pem(pem.as_bytes()).unwrap())
+                .no_proxy()
+                .tls_certs_only([reqwest::Certificate::from_pem(identity.certificate_pem.as_bytes()).unwrap()])
+                .tls_danger_accept_invalid_hostnames(true)
+                .timeout(Duration::from_secs(2)).build().unwrap();
+            stranger.post(format!("{url}/cancel?sessionId={id}")).send().await.unwrap();
+            client.post(format!("{url}/cancel?sessionId=wrong")).send().await.unwrap();
+            assert_eq!(app.transfer_status(id).unwrap()["canCancel"], true);
+            assert!(app.storage.active_bytes() > 0);
             assert!(client
                 .post(format!("{url}/cancel?sessionId={id}"))
                 .send()

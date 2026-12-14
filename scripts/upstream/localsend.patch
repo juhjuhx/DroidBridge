@@ -1,3 +1,27 @@
+diff --git a/cli/src/app/headless.rs b/cli/src/app/headless.rs
+--- a/cli/src/app/headless.rs
++++ b/cli/src/app/headless.rs
+@@ -183,7 +183,7 @@
+                 ),
+             );
+         }
+-        ServerEventV2::CancelReceived { ip, session_id } => {
++        ServerEventV2::CancelReceived { ip, session_id, .. } => {
+             if let Some(send) = send
+                 && send.session_id.as_deref() == Some(session_id.as_str())
+                 && send.host == ip.to_string()
+diff --git a/cli/src/app/receive.rs b/cli/src/app/receive.rs
+--- a/cli/src/app/receive.rs
++++ b/cli/src/app/receive.rs
+@@ -259,7 +259,7 @@
+                     );
+                 }
+             }
+-            ServerEventV2::CancelReceived { ip, session_id } => {
++            ServerEventV2::CancelReceived { ip, session_id, .. } => {
+                 if let Some(send) = &self.send
+                     && send.session_id.as_deref() == Some(session_id.as_str())
+                     && send.host == ip.to_string()
 diff --git a/packages/core/examples/stress_send.rs b/packages/core/examples/stress_send.rs
 index 15d04fb..22cb9b5 100644
 --- a/packages/core/examples/stress_send.rs
@@ -65,6 +89,22 @@ index 7593463..23f4711 100644
  
          let known = store.by_fingerprint("a").unwrap();
          assert_eq!(ranked_hosts(&known), ["192.168.0.10"]);
+diff --git a/packages/core/src/http/client/v2.rs b/packages/core/src/http/client/v2.rs
+--- a/packages/core/src/http/client/v2.rs
++++ b/packages/core/src/http/client/v2.rs
+@@ -311,8 +311,10 @@
+         }
+         .to_string();
+
+-        self.client.post(&url).send().await?;
+-
++        let response = self.client.post(&url).send().await?;
++        if response.status() != StatusCode::OK {
++            return response.into_error().await;
++        }
+         Ok(())
+     }
+
 diff --git a/packages/core/src/http/server/common/save.rs b/packages/core/src/http/server/common/save.rs
 index b12645d..35f8621 100644
 --- a/packages/core/src/http/server/common/save.rs
@@ -151,7 +191,6 @@ index b12645d..35f8621 100644
      };
  
 diff --git a/packages/core/src/http/server/common/session.rs b/packages/core/src/http/server/common/session.rs
-index c909a31..f8ef5be 100644
 --- a/packages/core/src/http/server/common/session.rs
 +++ b/packages/core/src/http/server/common/session.rs
 @@ -1,3 +1,4 @@
@@ -159,15 +198,28 @@ index c909a31..f8ef5be 100644
  use crate::http::server::PeerIp;
  use crate::model::transfer::FileDto;
  use std::collections::HashMap;
-@@ -28,6 +29,7 @@ pub(crate) struct PendingSessionV2 {
+@@ -23,15 +24,20 @@
+
+     /// The IP address of the sender. Only this address may cancel the request.
+     pub(crate) sender_ip: PeerIp,
++    pub(crate) sender_pin: Option<String>,
+
+     pub(crate) cancel: CancellationToken,
  }
- 
+
  pub(crate) struct UploadSessionV2 {
 +    pub(crate) cancel: CancellationToken,
      pub(crate) session_id: String,
- 
+
      /// The IP address of the sender. Uploads are only accepted from this address.
-@@ -42,7 +44,7 @@ impl UploadSessionV2 {
+     pub(crate) sender_ip: PeerIp,
++    pub(crate) sender_pin: Option<String>,
++
++    pub(crate) sender_port: u16,
+
+     /// The accepted files, mapped by file ID.
+     pub(crate) files: HashMap<String, SessionFileV2>,
+@@ -42,7 +48,7 @@
      pub(crate) fn is_complete(&self) -> bool {
          self.files
              .values()
@@ -175,9 +227,9 @@ index c909a31..f8ef5be 100644
 +            .all(|file| matches!(file.status, FileStatusV2::Finished | FileStatusV2::Failed | FileStatusV2::Cancelled))
      }
  }
- 
-@@ -62,6 +64,7 @@ pub(crate) struct SessionFileV2 {
- 
+
+@@ -62,6 +68,7 @@
+
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
  pub(crate) enum FileStatusV2 {
 +    Cancelled,
@@ -185,7 +237,6 @@ index c909a31..f8ef5be 100644
      InProgress,
      Finished,
 diff --git a/packages/core/src/http/server/mod.rs b/packages/core/src/http/server/mod.rs
-index e96f858..b857067 100644
 --- a/packages/core/src/http/server/mod.rs
 +++ b/packages/core/src/http/server/mod.rs
 @@ -1,3 +1,4 @@
@@ -193,15 +244,15 @@ index e96f858..b857067 100644
  pub mod common;
  mod connection_limit;
  pub mod internal;
-@@ -52,6 +53,7 @@ pub struct ServerConfigV2 {
- 
+@@ -52,6 +53,7 @@
+
  /// Runtime state of the v2 protocol endpoints.
  pub(crate) struct V2State {
 +    observer: std::sync::OnceLock<UploadObserver>,
      /// Optional PIN required for prepare-upload requests.
      pub(crate) pin: Option<String>,
- 
-@@ -101,6 +103,7 @@ impl AppState {
+
+@@ -101,6 +103,7 @@
      ) -> Self {
          let v2 = v2_config.map(|config| {
              Arc::new(V2State {
@@ -209,10 +260,10 @@ index e96f858..b857067 100644
                  pin: config.pin,
                  verify_checksums: config.verify_checksums,
                  event_tx: config.event_tx,
-@@ -144,7 +147,16 @@ pub struct ServerHandle {
+@@ -144,7 +147,16 @@
      task: Mutex<Option<tokio::task::JoinHandle<()>>>,
  }
- 
+
 +/// Ordered, token-free snapshots. The callback must not block on I/O.
 +pub type UploadObserver = Arc<dyn Fn(serde_json::Value) + Send + Sync>;
 +
@@ -226,8 +277,43 @@ index e96f858..b857067 100644
      /// The port the listeners are bound to. Relevant when the server was
      /// started with port 0, where the OS picks the port.
      pub fn port(&self) -> u16 {
+@@ -192,24 +204,19 @@
+     /// Cancels the active v2 upload session if it matches `session_id`,
+     /// e.g. because the user aborted the transfer on the receiving side.
+     ///
+-    /// Uploads that are already in progress still run to completion, but new
+-    /// upload requests fail and a new session can be created.
+-    /// No [ServerEventV2::SessionEnd] is emitted: the application initiated
+-    /// the cancellation itself.
+-    ///
+-    /// Returns `true` when a session was cancelled.
++    /// Interrupt live bodies and let their guards retire the slot.
+     pub async fn cancel_v2_session(&self, session_id: &str) -> bool {
+-        let Some(v2) = &self.v2 else {
+-            return false;
+-        };
++        self.cancel_v2_with_peer(session_id).await.is_some()
++    }
++
++    pub async fn cancel_v2_with_peer(&self, session_id: &str) -> Option<(PeerIp, u16, Option<String>)> {
++        let v2 = self.v2.as_ref()?;
+         let mut slot = v2.session.lock().await;
+-        match slot.as_ref() {
+-            Some(SessionStateV2::Active(session)) if session.session_id == session_id => {
+-                *slot = None;
+-                true
+-            }
+-            _ => false,
+-        }
++        let SessionStateV2::Active(session) = slot.as_mut()? else { return None };
++        if session.session_id != session_id || session.cancel.is_cancelled() { return None }
++        let peer = (session.sender_ip, session.sender_port, session.sender_pin.clone());
++        if v2::interrupt_upload(v2, session) { *slot = None; }
++        Some(peer)
+     }
+ }
+
 diff --git a/packages/core/src/http/server/v2.rs b/packages/core/src/http/server/v2.rs
-index 48b11d9..2cb2ba4 100644
 --- a/packages/core/src/http/server/v2.rs
 +++ b/packages/core/src/http/server/v2.rs
 @@ -1,3 +1,4 @@
@@ -235,10 +321,18 @@ index 48b11d9..2cb2ba4 100644
  use crate::http::dto_v2::{
      InfoResponseDtoV2, PrepareUploadRequestDtoV2, PrepareUploadResponseDtoV2, RegisterDtoV2,
      RegisterResponseDtoV2,
-@@ -235,6 +236,39 @@ pub(crate) async fn info(state: AppState) -> Result<JsonResponse<InfoResponseDto
+@@ -125,6 +126,7 @@
+     /// The application must verify that `ip` matches the target of the
+     /// send session before cancelling it.
+     CancelReceived {
++        fingerprint: String,
+         /// The IP address of the remote device requesting the cancellation.
+         ip: PeerIp,
+
+@@ -235,6 +237,40 @@
      })
  }
- 
+
 +// Report the protocol owner's disposition, including the retry budget. The
 +// stream destination confirms publication before a file can become Finished.
 +fn report_upload(v2: &V2State, session: &UploadSessionV2) {
@@ -268,6 +362,7 @@ index 48b11d9..2cb2ba4 100644
 +        else if session.cancel.is_cancelled() { "cancelled" }
 +        else if completed > 0 { "partial" } else { "failed" };
 +    observer(serde_json::json!({"id":session.session_id,"direction":"incoming","protocol":"LocalSend",
++        "canCancel":state == "receiving" && !session.cancel.is_cancelled(),
 +        "state":state,"files":files,"size":size,"bytes":bytes,"remainingBytes":size.saturating_sub(bytes),
 +        "detail":format!("{completed}/{} files",files.len())}));
 +}
@@ -275,8 +370,25 @@ index 48b11d9..2cb2ba4 100644
  pub(crate) async fn prepare_upload(
      req: Request<Incoming>,
      state: AppState,
-@@ -372,11 +406,14 @@ pub(crate) async fn prepare_upload(
- 
+@@ -281,6 +317,8 @@
+         ));
+     }
+
++    let sender_port = payload.info.port;
++    let sender_pin = client_info.sender_fingerprint("").filter(|pin| !pin.is_empty());
+     let session_id = Uuid::new_v4().to_string();
+     let cancelled = CancellationToken::new();
+
+@@ -296,6 +334,7 @@
+         *slot = Some(SessionStateV2::Pending(PendingSessionV2 {
+             session_id: session_id.clone(),
+             sender_ip: client_info.ip,
++            sender_pin: sender_pin.clone(),
+             cancel: cancelled.clone(),
+         }));
+     }
+@@ -372,11 +411,16 @@
+
      {
          let mut slot = v2.session.lock().await;
 -        *slot = Some(SessionStateV2::Active(UploadSessionV2 {
@@ -284,6 +396,8 @@ index 48b11d9..2cb2ba4 100644
 +            cancel: cancelled,
              session_id: session_id.clone(),
              sender_ip: client_info.ip,
++            sender_pin,
++            sender_port,
              files,
 -        }));
 +        };
@@ -291,17 +405,17 @@ index 48b11d9..2cb2ba4 100644
 +        *slot = Some(SessionStateV2::Active(session));
      }
      pending_guard.disarm();
- 
-@@ -412,7 +449,7 @@ pub(crate) async fn upload(
+
+@@ -412,7 +456,7 @@
      };
- 
+
      // Validate the request and mark the file as in progress.
 -    let file_dto = {
 +    let (file_dto, cancel) = {
          let mut slot = v2.session.lock().await;
          let Some(SessionStateV2::Active(session)) = slot.as_mut() else {
              return Err(invalid_token_error());
-@@ -428,7 +465,9 @@ pub(crate) async fn upload(
+@@ -428,7 +472,9 @@
          }
          file.status = FileStatusV2::InProgress;
          file.attempts = file.attempts.saturating_add(1);
@@ -310,9 +424,9 @@ index 48b11d9..2cb2ba4 100644
 +        report_upload(&v2, session);
 +        (dto, session.cancel.clone())
      };
- 
+
      // Marks the file as failed if this request is aborted mid-transfer.
-@@ -470,8 +509,8 @@ pub(crate) async fn upload(
+@@ -470,8 +516,8 @@
          file_size,
          expected_sha256.as_deref(),
          timestamps,
@@ -320,28 +434,68 @@ index 48b11d9..2cb2ba4 100644
 -    .await;
 +        cancel,
 +    ).await;
- 
+
      upload_guard.finish(result).await;
- 
-@@ -524,10 +563,16 @@ pub(crate) async fn cancel(
+
+@@ -483,6 +529,15 @@
+             "Checksum mismatch".to_string(),
+         )),
+     }
++}
++
++pub(super) fn interrupt_upload(v2: &V2State, session: &mut UploadSessionV2) -> bool {
++    session.cancel.cancel();
++    for file in session.files.values_mut() {
++        if file.status == FileStatusV2::Pending { file.status = FileStatusV2::Cancelled; }
++    }
++    report_upload(v2, session);
++    session.is_complete()
+ }
+
+ pub(crate) async fn cancel(
+@@ -493,6 +548,9 @@
+     let v2 = require_v2(&state)?;
+     let query = parse_query(req.uri().query());
+     let session_id = query.get("sessionId");
++    let Some(pin) = client_info.sender_fingerprint("").filter(|pin| !pin.is_empty()) else {
++        return Err(AppError::Status(StatusCode::FORBIDDEN));
++    };
+
+     // A pending prepare-upload request: the sender does not know the session
+     // ID yet (it is part of the response), so a cancel from the pending
+@@ -501,7 +559,7 @@
+         let slot = v2.session.lock().await;
+         match slot.as_ref() {
+             Some(SessionStateV2::Pending(pending))
+-                if pending.sender_ip == client_info.ip
++                if pending.sender_ip == client_info.ip && pending.sender_pin.as_ref() == Some(&pin)
+                     && session_id.is_none_or(|id| *id == pending.session_id) =>
+             {
+                 tracing::info!(
+@@ -524,10 +582,12 @@
      if let Some(session_id) = session_id {
          let cancelled = {
              let mut slot = v2.session.lock().await;
 -            match slot.as_ref() {
 +            match slot.as_mut() {
                  Some(SessionStateV2::Active(session))
-                     if session.session_id == *session_id && session.sender_ip == client_info.ip =>
+-                    if session.session_id == *session_id && session.sender_ip == client_info.ip =>
++                    if session.session_id == *session_id && session.sender_ip == client_info.ip
++                        && session.sender_pin.as_ref() == Some(&pin) =>
                  {
-+                    session.cancel.cancel();
-+                    for file in session.files.values_mut() {
-+                        if file.status == FileStatusV2::Pending { file.status = FileStatusV2::Cancelled; }
-+                    }
-+                    report_upload(&v2, session);
-+                    if !session.is_complete() { return Ok(Response::new(empty_body())); }
++                    if !interrupt_upload(&v2, session) { return Ok(Response::new(empty_body())); }
                      *slot = None;
                      true
                  }
-@@ -684,7 +729,7 @@ const MAX_UPLOAD_ATTEMPTS: u8 = 3;
+@@ -550,6 +610,7 @@
+             let _ = v2
+                 .event_tx
+                 .send(ServerEventV2::CancelReceived {
++                    fingerprint: pin,
+                     ip: client_info.ip,
+                     session_id: session_id.clone(),
+                 })
+@@ -684,7 +745,7 @@
  /// [MAX_UPLOAD_ATTEMPTS] is not exhausted) so the sender can retry the upload
  /// with the same token; the session stays active in that case.
  async fn finalize_file(v2: &V2State, session_id: &str, file_id: &str, result: SaveResult) {
@@ -350,7 +504,7 @@ index 48b11d9..2cb2ba4 100644
          let mut slot = v2.session.lock().await;
          let Some(SessionStateV2::Active(session)) = slot.as_mut() else {
              return;
-@@ -696,6 +741,7 @@ async fn finalize_file(v2: &V2State, session_id: &str, file_id: &str, result: Sa
+@@ -696,6 +757,7 @@
              if file.status == FileStatusV2::InProgress {
                  file.status = match result {
                      SaveResult::Success => FileStatusV2::Finished,
@@ -358,7 +512,7 @@ index 48b11d9..2cb2ba4 100644
                      SaveResult::HashMismatch if file.attempts < MAX_UPLOAD_ATTEMPTS => {
                          FileStatusV2::Pending
                      }
-@@ -703,22 +749,21 @@ async fn finalize_file(v2: &V2State, session_id: &str, file_id: &str, result: Sa
+@@ -703,22 +765,21 @@
                  };
              }
          }
@@ -369,15 +523,17 @@ index 48b11d9..2cb2ba4 100644
 -            }
 -            false => false,
 -        }
+-    };
+-
+-    if session_ended {
 +        report_upload(v2, session);
 +        if session.is_complete() {
 +            let reason = if session.cancel.is_cancelled() { SessionEndReasonV2::Cancelled } else { SessionEndReasonV2::Finished };
 +            *slot = None;
 +            Some(reason)
 +        } else { None }
-     };
- 
--    if session_ended {
++    };
++
 +    if let Some(reason) = end_reason {
          tracing::info!("Upload session finished: {session_id}");
          let _ = v2
@@ -390,11 +546,10 @@ index 48b11d9..2cb2ba4 100644
              .await;
      }
 diff --git a/packages/core/src/multicast/mod.rs b/packages/core/src/multicast/mod.rs
-index df06a32..a130cac 100644
 --- a/packages/core/src/multicast/mod.rs
 +++ b/packages/core/src/multicast/mod.rs
-@@ -12,7 +12,7 @@ mod socket;
- 
+@@ -12,7 +12,7 @@
+
  use crate::model::discovery::{DeviceType, MulticastMessageV2, ProtocolType};
  use crate::util::interface::InterfaceFilter;
 -use serde::Serialize;
@@ -402,18 +557,18 @@ index df06a32..a130cac 100644
  use socket::MulticastSocket;
  use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
  use std::sync::Arc;
-@@ -147,6 +147,8 @@ pub enum MulticastEvent {
- 
+@@ -147,6 +147,8 @@
+
          /// The message as it was received.
          message: MulticastMessageV2,
 +        /// Whether the sender is asking for a registration reply.
 +        announce: bool,
      },
- 
+
      /// Every receive socket failed permanently, e.g. because the OS
-@@ -172,10 +174,11 @@ struct MulticastState {
+@@ -172,10 +174,11 @@
  }
- 
+
  /// A [`MulticastMessageV2`] plus the legacy `announce` flag of protocol v2.
 -#[derive(Serialize)]
 +#[derive(Serialize, Deserialize)]
@@ -423,23 +578,48 @@ index df06a32..a130cac 100644
 +    #[serde(default)]
      announce: bool,
  }
- 
-@@ -364,7 +367,7 @@ async fn receive_loop(
+
+@@ -314,7 +317,24 @@
+             // Wait for the sockets to be released, so that the port is free
+             // once this task completes.
+             receivers.shutdown().await;
++            #[cfg(not(target_os = "macos"))]
+             state.sockets.write().await.clear();
++            #[cfg(target_os = "macos")]
++            {
++                // macOS close(2) can block for ~1 s per interface. Keep this
++                // off runtime workers, bound concurrency and join every close.
++                let mut sockets = std::mem::take(&mut *state.sockets.write().await);
++                let mut closing = tokio::task::JoinSet::new();
++                while !sockets.is_empty() || !closing.is_empty() {
++                    while closing.len() < 4 {
++                        let Some(socket) = sockets.pop() else { break };
++                        closing.spawn_blocking(move || drop(socket));
++                    }
++                    if let Some(Err(error)) = closing.join_next().await {
++                        tracing::error!(%error, "multicast close worker failed");
++                    }
++                }
++            }
+         }
+     });
+
+@@ -364,7 +384,7 @@
              }
          };
- 
+
 -        let message = match serde_json::from_slice::<MulticastMessageV2>(&buffer[..size]) {
 +        let AnnouncedMessage { message, announce } = match serde_json::from_slice(&buffer[..size]) {
              Ok(message) => message,
              Err(err) => {
                  tracing::warn!("Could not parse multicast message from {source}: {err:#}");
-@@ -384,6 +387,7 @@ async fn receive_loop(
+@@ -384,6 +404,7 @@
                  _ => None,
              },
              message,
 +            announce,
          };
- 
+
          if event_tx.send(event).await.is_err() {
 diff --git a/packages/core/tests/discovery.rs b/packages/core/tests/discovery.rs
 index 519a96c..0beb0be 100644
@@ -509,10 +689,9 @@ index 005e1b9..5435621 100644
  use localsend::model::discovery::ProtocolType;
  use localsend::util::error::ErrorChain;
 diff --git a/packages/localsend_isolates/rust/src/api/server.rs b/packages/localsend_isolates/rust/src/api/server.rs
-index db4de7d..15df09d 100644
 --- a/packages/localsend_isolates/rust/src/api/server.rs
 +++ b/packages/localsend_isolates/rust/src/api/server.rs
-@@ -8,7 +8,7 @@ use localsend::http::server::internal::{InternalConfig, InternalEvent};
+@@ -8,7 +8,7 @@
  pub use localsend::http::server::v2::SessionEndReasonV2;
  use localsend::http::server::v2::{PrepareUploadDecisionV2, ServerEventV2};
  use localsend::http::server::web::{
@@ -521,6 +700,15 @@ index db4de7d..15df09d 100644
  };
  pub use localsend::http::server::web::{WebI18n, WebPages};
  use localsend::http::state::ClientInfo;
+@@ -426,7 +426,7 @@
+                 sink.add(RsServerEvent::PrepareUploadAborted { session_id })
+                     .is_ok()
+             }
+-            ServerEventV2::CancelReceived { ip, session_id } => sink
++            ServerEventV2::CancelReceived { ip, session_id, .. } => sink
+                 .add(RsServerEvent::CancelReceived {
+                     ip: ip.to_string(),
+                     session_id,
 diff --git a/packages/localsend_isolates/rust/src/frb_generated.rs b/packages/localsend_isolates/rust/src/frb_generated.rs
 index 11db9bd..87bf9bc 100644
 --- a/packages/localsend_isolates/rust/src/frb_generated.rs

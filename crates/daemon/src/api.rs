@@ -370,7 +370,7 @@ async fn transfer_status(State(app): State<App>, Path(id): Path<String>) -> Resp
 
 async fn transfer_cancel(State(app): State<App>, Path(id): Path<String>) -> Response {
     match uuid::Uuid::parse_str(&id) {
-        Ok(uuid) => Json(json!({ "cancelled": app.cancel_transfer(uuid) })).into_response(),
+        Ok(uuid) => Json(json!({ "cancelled": app.request_transfer_cancel(uuid).await })).into_response(),
         Err(_) => StatusCode::BAD_REQUEST.into_response(),
     }
 }
@@ -380,7 +380,7 @@ async fn cancel(State(app): State<App>, Path(id): Path<String>) -> Response {
         return StatusCode::BAD_REQUEST.into_response();
     };
     if app.transfer_status(uuid).is_some() {
-        return Json(json!({ "id": id, "cancelled": app.cancel_transfer(uuid) })).into_response();
+        return Json(json!({ "id": id, "cancelled": app.request_transfer_cancel(uuid).await })).into_response();
     }
     match app.sessions.cancel(uuid) {
         CancelOutcome::Cancelled | CancelOutcome::AlreadyCancelled => {

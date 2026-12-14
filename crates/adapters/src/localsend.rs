@@ -70,7 +70,8 @@ pub struct LocalSendReceiverConfig {
 }
 
 pub struct LocalSendReceiver {
-    handle: ServerHandle,
+    sender: LocalSendSender,
+    handle: Arc<ServerHandle>,
     projection: Option<(oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
     identity: LocalIdentity,
     stop_tx: Option<oneshot::Sender<()>>,
@@ -148,6 +149,7 @@ impl LocalSendReceiver {
         let storage = config.storage.clone();
 
         let sender = LocalSendSender::new(identity.clone(), config.alias, port);
+        let outbound = sender.clone();
         let (end, mut stopped) = oneshot::channel();
         let projection = tokio::spawn(async move {
             let mut inbound = tokio::task::JoinSet::<()>::new();
@@ -298,8 +300,12 @@ impl LocalSendReceiver {
                     ServerEventV2::PrepareUploadAborted { session_id } => {
                         tracing::debug!("prepare-upload aborted: {session_id}");
                     }
-                    ServerEventV2::CancelReceived { ip, session_id } => {
-                        tracing::debug!("cancel from {ip} for {session_id}");
+                    ServerEventV2::CancelReceived { ip, session_id, fingerprint } => {
+                        let epoch = *registration_epoch.lock().unwrap();
+                        let key = (epoch, ip.to_string(), fingerprint, session_id);
+                        if let Some(stop) = sender.active.lock().unwrap().get(&key) {
+                            stop.cancel();
+                        }
                     }
                     ServerEventV2::ListenerFailed { error } => {
                         tracing::error!("LocalSend listener failed: {error}");
@@ -317,7 +323,8 @@ impl LocalSendReceiver {
         });
 
         Ok(Self {
-            handle,
+            handle: Arc::new(handle),
+            sender: outbound,
             projection: Some((end, projection)),
             identity,
             stop_tx: Some(stop_tx),
@@ -338,6 +345,10 @@ impl LocalSendReceiver {
             );
             *epoch = next;
         }
+    }
+
+    pub fn sender(&self) -> LocalSendSender {
+        self.sender.clone()
     }
 
     pub fn port(&self) -> u16 {
@@ -368,8 +379,28 @@ impl LocalSendReceiver {
         }
     }
 
-    pub async fn cancel_session(&self, session_id: &str) -> bool {
-        self.handle.cancel_v2_session(session_id).await
+    pub fn cancel_session(&self, session_id: &str) -> impl std::future::Future<Output = bool> + Send + 'static {
+        let handle = self.handle.clone();
+        let sender = self.sender.clone();
+        let id = session_id.to_owned();
+        async move {
+            let Some((ip, port, pin)) = handle.cancel_v2_with_peer(&id).await else { return false };
+            // Local cancellation is committed even when peer notification fails.
+            let notify = async {
+                let pin = pin.ok_or_else(|| "missing client certificate".to_string())?;
+                if port == 0 { return Err("sender has no listener".to_string()) }
+                let client = LsHttpClient::new(&sender.identity.private_key_pem,
+                    &sender.identity.certificate_pem, LsHttpClientVersion::V2, Some(pin), None)
+                    .map_err(|e| e.to_string())?;
+                client.cancel(ProtocolType::Https, &ip.to_string(), port, &id).await.map_err(|e| e.to_string())
+            };
+            match tokio::time::timeout(Duration::from_secs(2), notify).await {
+                Ok(Ok(())) => {},
+                Ok(Err(error)) => tracing::warn!(%error, "LocalSend cancelled locally, sender state unknown"),
+                Err(_) => tracing::warn!("LocalSend cancelled locally, sender notification timed out"),
+            }
+            true
+        }
     }
 }
 
@@ -439,8 +470,20 @@ pub(crate) fn record_peer(registry: &Registry, key: EndpointKey, alias: &str, co
     )
 }
 
+// Scope is implicit in the receiver instance. PeerIp preserves the IPv6 zone.
+// The wire event has no source service port, so ambiguous bindings are refused.
+type CancelKey = (u64, String, String, String);
+type ActiveSends = std::sync::Mutex<HashMap<CancelKey, tokio_util::sync::CancellationToken>>;
+struct Binding<'a>(&'a ActiveSends, CancelKey);
+impl Drop for Binding<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
+    }
+}
+
 #[derive(Clone)]
 pub struct LocalSendSender {
+    active: Arc<ActiveSends>,
     identity: LocalIdentity,
     alias: String,
     port: u16,
@@ -449,6 +492,7 @@ pub struct LocalSendSender {
 impl LocalSendSender {
     pub fn new(identity: LocalIdentity, alias: String, port: u16) -> Self {
         Self {
+            active: Default::default(),
             identity,
             alias,
             port,
@@ -591,6 +635,21 @@ impl LocalSendSender {
         }
         let response = prepared.response
             .ok_or_else(|| BridgeError::Protocol("missing prepare response".into()))?;
+        let fingerprint = registered.cert_fingerprint.filter(|pin| !pin.is_empty())
+            .ok_or_else(|| BridgeError::Protocol("missing TLS fingerprint".into()))?;
+        if response.session_id.is_empty() {
+            return Err(BridgeError::Protocol("empty LocalSend session".into()));
+        }
+        let key = (endpoint.epoch, endpoint.address.clone(), fingerprint, response.session_id.clone());
+        let remote = tokio_util::sync::CancellationToken::new();
+        {
+            let mut active = self.active.lock().unwrap();
+            let std::collections::hash_map::Entry::Vacant(entry) = active.entry(key.clone()) else {
+                return Err(BridgeError::Protocol("duplicate active peer session".into()));
+            };
+            entry.insert(remote.clone());
+        }
+        let _binding = Binding(&self.active, key);
         let mut accepted = Vec::new();
         for (index, (id, path, progress, size, digest)) in ordered.into_iter().enumerate() {
             match response.files.get(&id) {
@@ -601,7 +660,7 @@ impl LocalSendSender {
         for (index, id, path, progress, token, size, digest) in accepted {
             // Own the reader in this future. The upstream Path variant detaches
             // a task that can outlive the job's SourceLease on cancellation.
-            let result = async {
+            let attempt = async {
                 let (tx, rx) = mpsc::channel(2);
                 let upload = client.upload(
                     ProtocolType::Https, &endpoint.address, endpoint.port, registered.public_key.clone(),
@@ -647,7 +706,15 @@ impl LocalSendSender {
                         }
                     },
                 }
-            }.await;
+            };
+            let result = tokio::select! {
+                biased;
+                _ = remote.cancelled() => {
+                    cancel.cancel();
+                    return Err(BridgeError::Protocol("receiver cancelled; remote cleanup unknown".into()));
+                }
+                result = attempt => result,
+            };
             if let Err(error) = result {
                 let notification = match tokio::time::timeout(Duration::from_secs(2), client.cancel(
                     ProtocolType::Https, &endpoint.address, endpoint.port, &response.session_id,
@@ -709,6 +776,64 @@ mod integrity_tests {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::io::Cursor;
+
+    #[tokio::test]
+    async fn localsend_registration_cancel_binds_tls_session_and_retires_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        let config = |name: &str| LocalSendReceiverConfig {
+            bind_port: 0, alias: name.into(), spool_root: dir.path().join(name),
+            registry: Arc::new(Registry::new()), consent_tx: tx.clone(), epoch: 1,
+            identity: None, storage: None,
+        };
+        let mut local = LocalSendReceiver::start(config("local")).await.unwrap();
+        let mut peer = LocalSendReceiver::start(config("peer")).await.unwrap();
+        let sender = local.sender();
+        let mut endpoint = peer.endpoint();
+        endpoint.address = "127.0.0.1".into();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let mut completed = Vec::new();
+        let items = ["首.txt", "middle", "last"].into_iter().map(|name| {
+            let path = dir.path().join(name);
+            if name == "middle" {
+                std::fs::File::create(&path).unwrap().set_len(32 * 1024 * 1024).unwrap();
+            } else {
+                std::fs::write(&path, name).unwrap();
+            }
+            (path, |_: u64| {})
+        }).collect();
+        let send = sender.send_batch(&endpoint, items, stop.clone(), Duration::from_secs(5),
+            || {}, |index, receipt| { assert!(receipt.protocol_ack); completed.push(index); });
+        let control = async {
+            let offer = rx.recv().await.unwrap();
+            let id = offer.session_id;
+            offer.decision.send(true).unwrap();
+            while !dir.path().join("peer/首.txt").exists() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            let client = |who: &LocalIdentity| LsHttpClient::new(&who.private_key_pem,
+                &who.certificate_pem, LsHttpClientVersion::V2,
+                Some(local.identity.fingerprint.clone()), None).unwrap();
+            let wrong = client(&LocalIdentity::generate().unwrap());
+            wrong.cancel(ProtocolType::Https, "127.0.0.1", local.port(), &id).await.unwrap();
+            let valid = client(&peer.identity);
+            valid.cancel(ProtocolType::Https, "127.0.0.1", local.port(), "other").await.unwrap();
+            assert!(!stop.is_cancelled());
+            valid.cancel(ProtocolType::Https, "127.0.0.1", local.port(), &id).await.unwrap();
+            stop.cancelled().await;
+            assert!(peer.cancel_session(&id).await);
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(send, control)
+        }).await.expect("authenticated cancellation must interrupt the batch");
+        assert!(result.unwrap_err().to_string().contains("receiver cancelled"));
+        assert_eq!(completed, [0]);
+        assert!(sender.active.lock().unwrap().is_empty());
+        peer.stop().await;
+        local.stop().await;
+        assert_eq!(std::fs::read(dir.path().join("peer/首.txt")).unwrap(), "首.txt".as_bytes());
+        assert_eq!(std::fs::read_dir(dir.path().join("peer")).unwrap().count(), 1);
+    }
 
     #[tokio::test]
     async fn localsend_registration_recovers_same_hint_after_failed_reverse_tls() {

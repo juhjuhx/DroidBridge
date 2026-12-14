@@ -2117,7 +2117,10 @@ impl App {
                 biased;
                 result = &mut transfer => return if expired {
                     result.map_err(|error| BridgeError::Protocol(format!("LocalSend idle timeout: {error}")))
-                } else { result },
+                } else {
+                    if io.is_cancelled() { cancel.cancel(); }
+                    result
+                },
                 _ = tokio::time::sleep(Duration::from_secs(5)), if !io.is_cancelled() => {
                     if started.elapsed().as_secs().saturating_sub(clock.load(std::sync::atomic::Ordering::Relaxed))
                         >= self.config.idle_timeout.as_secs() {
@@ -2225,6 +2228,18 @@ impl App {
         job.cancel.cancel();
         self.emit("transfer_cancel_requested", json!({"id":id}));
         true
+    }
+
+    pub async fn request_transfer_cancel(&self, id: Uuid) -> bool {
+        let inbound = self.transfers.lock().unwrap().incoming.get(&id)
+            .is_some_and(|view| view["protocol"] == "LocalSend");
+        if !inbound { return self.cancel_transfer(id) }
+        let operation = self.receiver.lock().unwrap().as_ref()
+            .map(|receiver| receiver.cancel_session(&id.to_string()));
+        match operation {
+            Some(cancel) => cancel.await,
+            None => false,
+        }
     }
 
     pub fn cancel_transfer(&self, id: Uuid) -> bool {
@@ -2390,9 +2405,10 @@ pub async fn start(config: AppConfig) -> Result<App, BridgeError> {
     }
     crate::trace_startup("receiver", started);
     let receiver_port = result.as_ref().ok().map(LocalSendReceiver::port);
-    *app.sender.lock().unwrap() = Some(LocalSendSender::new(
-        identity.clone(), app.config.alias.clone(), receiver_port.unwrap_or(0),
-    ));
+    *app.sender.lock().unwrap() = Some(match &result {
+        Ok(receiver) => receiver.sender(),
+        Err(_) => LocalSendSender::new(identity.clone(), app.config.alias.clone(), 0),
+    });
     match result {
         Ok(receiver) => {
             app.emit(

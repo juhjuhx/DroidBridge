@@ -141,3 +141,5 @@ flowchart LR
 - 回復失敗保留擁有權和重試入口，阻擋新分享。程序被強制終止及實體網卡行為仍待驗。Wi-Fi Direct 與 AP+STA 另有原始驗收條件。
 
 依據 [Guest Runtime](crates/daemon/src/guest_access.rs)、[NetworkManager adapter](crates/platform/src/hotspot.rs) 與 [Chromium 和程序退出證據](docs/05_QA/evidence/p1/softap-guest-browser.log)。
+
+LocalSend v2 遠端取消須符合已連線的 TLS 憑證指紋、含介面範圍的對端位址及工作階段。送出端另核對網路世代。接收端取消只中止未完成的內容，已完成檔案保留。取消通知逾時或 HTTP 回應均不能證明對端已回收資料。
