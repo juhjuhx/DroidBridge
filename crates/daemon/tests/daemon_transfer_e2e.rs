@@ -377,7 +377,7 @@ async fn inbound_batch_and_sender_withdrawal() {
                 .timeout(Duration::from_secs(2)).build().unwrap();
             stranger.post(format!("{url}/cancel?sessionId={id}")).send().await.unwrap();
             client.post(format!("{url}/cancel?sessionId=wrong")).send().await.unwrap();
-            assert_eq!(app.transfer_status(id).unwrap()["canCancel"], true);
+            assert_eq!(app.transfer_status(uuid::Uuid::parse_str(id).unwrap()).unwrap()["canCancel"], true);
             assert!(app.storage.active_bytes() > 0);
             assert!(client
                 .post(format!("{url}/cancel?sessionId={id}"))
