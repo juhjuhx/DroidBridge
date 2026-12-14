@@ -28,7 +28,8 @@ def existing_parent(path):
 
 
 def require_volume(volume, identity, source, backing, image):
-    if not volume.is_mount() or volume.stat().st_dev == source.stat().st_dev:
+    anchor = Path("/System/Volumes/Data") if platform.system() == "Darwin" else source
+    if not volume.is_mount() or volume.stat().st_dev == anchor.stat().st_dev:
         raise ValueError(f"build volume is not a separate mounted filesystem: {volume}")
     if platform.system() == "Darwin":
         info = plistlib.loads(subprocess.check_output(["diskutil", "info", "-plist", volume]))
@@ -52,29 +53,85 @@ def require_volume(volume, identity, source, backing, image):
 
 
 def monitored(command, env, reserves):
-    # Only manage the command group started here, never the calling shell.
-    def stop(signum, frame):
-        raise SystemExit(128 + signum)
+    # The session leader stays waitable until the last owned group member stops.
+    # Never signal a group after its leader has been reaped (PID reuse).
+    import time
 
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGHUP, stop)
-    with subprocess.Popen(command, env={**os.environ, **env}, start_new_session=True) as child:
-        try:
-            while True:
+    if not all(hasattr(os, name) for name in ("waitid", "P_PID", "WEXITED", "WNOHANG", "WNOWAIT")):
+        raise ValueError("local monitoring needs a preinstalled Python with waitid/WNOWAIT; use hosted QA")
+
+    stop_signal = None
+
+    def stop(signum, frame):
+        nonlocal stop_signal
+        if stop_signal is None:
+            stop_signal = signum
+
+    signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+    old = {sig: signal.signal(sig, stop) for sig in signals}
+    try:
+        with subprocess.Popen(command, env={**os.environ, **env}, start_new_session=True) as child:
+            def live_members():
+                listing = subprocess.check_output(["ps", "-axo", "pgid=,stat="], text=True, timeout=2)
+                return any(int(group) == child.pid and not state.startswith("Z")
+                           for group, state in (line.split(None, 1) for line in listing.splitlines() if line.strip()))
+
+            def send(sig):
                 try:
-                    return child.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    for path, device, floor in reserves:
-                        if path.stat().st_dev != device:
-                            raise ValueError(f"mount changed: {path}")
-                        disk_space(path, floor)
-        finally:
-            if child.poll() is None:
-                os.killpg(child.pid, signal.SIGTERM)
+                    os.killpg(child.pid, sig)
+                except ProcessLookupError:
+                    pass
+
+            def wait_group(seconds):
+                deadline = time.monotonic() + seconds
+                while live_members():
+                    if time.monotonic() >= deadline:
+                        return False
+                    time.sleep(0.05)
+                return True
+
+            completed = False
+            leaked = False
+            try:
+                next_check = time.monotonic() + 2
+                while True:
+                    if stop_signal is not None:
+                        raise SystemExit(128 + stop_signal)
+                    state = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                    if state is not None and state.si_pid == child.pid:
+                        completed = True
+                        break
+                    now = time.monotonic()
+                    if now >= next_check:
+                        for path, device, floor in reserves:
+                            if path.stat().st_dev != device:
+                                raise ValueError(f"mount changed: {path}")
+                            disk_space(path, floor)
+                        next_check = now + 2
+                    time.sleep(0.05)
+            finally:
                 try:
+                    leaked = live_members()
+                    if leaked:
+                        send(signal.SIGTERM)
+                        if not wait_group(5):
+                            send(signal.SIGKILL)
+                            if not wait_group(2):
+                                raise ValueError("owned build group did not stop")
+                except Exception:
+                    # A failing process-list probe must not leave a live writer.
+                    send(signal.SIGKILL)
+                    raise
+                finally:
                     child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(child.pid, signal.SIGKILL)
+            if stop_signal is not None:
+                return 128 + stop_signal
+            if completed and leaked:
+                raise ValueError("build command exited while an owned descendant remained; group stopped")
+            return child.returncode if child.returncode >= 0 else 128 - child.returncode
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
 
 
 def build_environment(source, product, ci_target, reserves=None):
@@ -102,6 +159,8 @@ def build_environment(source, product, ci_target, reserves=None):
         require_volume(volume, identity, source, backing, image)
         if not root.is_relative_to(volume):
             raise ValueError(f"build root must be under {volume}")
+        if root.is_relative_to(source):
+            raise ValueError("build root must not be inside the source tree")
         darwin = platform.system() == "Darwin"
         data = Path("/System/Volumes/Data") if darwin else source
         if darwin:
@@ -180,6 +239,11 @@ def build_environment(source, product, ci_target, reserves=None):
     if not ci:
         resolved["CARGO_HOME"] = directories["CARGO_HOME"].resolve()
         for name, path in resolved.items():
+            # A verified external volume may hold source and build siblings.
+            # The root itself can be their common ancestor, but generated
+            # directories must never contain or be contained by the source.
+            if name != "DROPBRIDGE_BUILD_ROOT" and (path.is_relative_to(source) or source.is_relative_to(path)):
+                raise ValueError(f"{name} overlaps the source tree: {path}")
             parent = existing_parent(path)
             if not path.is_relative_to(volume) or parent.stat().st_dev != volume.stat().st_dev:
                 raise ValueError(f"{name} is outside the verified volume: {path}")
