@@ -1,0 +1,49 @@
+{
+  "schema": "ptc-cloud/1.0",
+  "repo": "juhjuhx/DroidBridge",
+  "control_branch": "ptc/control",
+  "target_branch": "native-android/device-discovery",
+  "generation": 1,
+  "tasks": [
+    {
+      "id": "db49-cloud",
+      "packet_id": "DROIDBRIDGE-V45-PR3",
+      "revision": 11,
+      "packet_commit": "9b7ad2a5025fdac99f3a6a8fa7c4d9ea74b745b5",
+      "manifest_sha256": "957114c8900ed1d791d0bf873162f91757b3c5872d73592e7fac732c7ce789d3",
+      "base_sha": "015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+      "priority": "P0",
+      "kind": "BUILD",
+      "state": "PUBLICATION_UNKNOWN",
+      "attempt": 0,
+      "depends_on": [],
+      "read_paths": [
+        ".github/workflows/qa-platforms.yml",
+        "scripts/build_storage.py",
+        "scripts/build-android.sh",
+        "platform/android/settings.gradle",
+        "platform/android/build.gradle",
+        "platform/android/gradle/wrapper/gradle-wrapper.properties",
+        "CONTRACT.md",
+        "docs/05_QA/interop.csv"
+      ],
+      "write_paths": [
+        ".github/workflows/qa-platforms.yml"
+      ],
+      "scope_complete": false,
+      "resources": [
+        "github:juhjuhx/DroidBridge:PR3",
+        "github:juhjuhx/DroidBridge:android-qa",
+        "physical:owner-mac-android"
+      ],
+      "branch": "ptc/task/db49-cloud/r11",
+      "lease": "5880d3e36edae63151c66ea460039efc160e1ca038d78060e7d10eb056434af2",
+      "publication_operation": "ecd6cab3442f27bcff466b584e3e99975de914470321f89a219f7a5d8a7b315a",
+      "publication_evidence": "Existing issue #1 reused as canonical transport; intent persisted before comment. Packet content readback SHA256 13/13 matches. Manual pickup only; worker admission not confirmed.",
+      "dispatch_operation": null,
+      "worker": null,
+      "worker_receipt": null,
+      "blocker": "No actual worker session verified; require single-writer admission before editing. Local storage and physical device gates remain blocked."
+    }
+  ]
+}
