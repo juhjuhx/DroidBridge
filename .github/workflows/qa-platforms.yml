@@ -167,7 +167,8 @@ jobs:
           retention-days: 14
 
   android:
-    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android-emulator'
+    needs: android-emulator
+    if: ${{ always() && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.platform != 'android-emulator') }}
     environment: ${{ github.ref == 'refs/heads/main' && 'android-qa' || 'android-ephemeral' }}
     env:
       SIGNING: ${{ github.ref == 'refs/heads/main' && 'fixed DroidBridge QA certificate' || 'ephemeral CI debug certificate' }}
@@ -180,6 +181,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Restore Gradle dependency cache
+        id: gradle-modules
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/dropbridge-build/gradle-home/caches/modules-2
+          key: dropbridge-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('platform/android/**/*.gradle', 'platform/android/**/*.gradle.kts', 'platform/android/gradle.properties', 'platform/android/gradle/wrapper/gradle-wrapper.properties', 'platform/android/gradle/libs.versions.toml') }}
       - name: Build and verify the native ARM64 APK
         run: |
           set -euo pipefail
@@ -224,7 +231,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Remove inactive Gradle cache locks
+        if: success() && steps.gradle-modules.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/dropbridge-build/gradle-home/caches/modules-2"
+          test -d "$cache"
+          find "$cache" -type f \( -name '*.lock' -o -name gc.properties \) -delete
+      - name: Save Gradle dependency cache
+        if: success() && steps.gradle-modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/dropbridge-build/gradle-home/caches/modules-2
+          key: ${{ steps.gradle-modules.outputs.cache-primary-key }}
+
   android-emulator:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
     permissions:
       actions: read
       contents: read
@@ -240,6 +262,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Restore Gradle dependency cache
+        id: gradle-modules
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/dropbridge-build/gradle-home/caches/modules-2
+          key: dropbridge-gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('platform/android/**/*.gradle', 'platform/android/**/*.gradle.kts', 'platform/android/gradle.properties', 'platform/android/gradle/wrapper/gradle-wrapper.properties', 'platform/android/gradle/libs.versions.toml') }}
       - name: Build and validate same-signer APKs for the x86_64 emulator
         run: |
           set -euo pipefail
@@ -340,3 +368,16 @@ jobs:
           path: ${{ runner.temp }}/android-emulator-delivery/
           if-no-files-found: error
           retention-days: 14
+      - name: Remove inactive Gradle cache locks
+        if: success() && steps.gradle-modules.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/dropbridge-build/gradle-home/caches/modules-2"
+          test -d "$cache"
+          find "$cache" -type f \( -name '*.lock' -o -name gc.properties \) -delete
+      - name: Save Gradle dependency cache
+        if: success() && steps.gradle-modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/dropbridge-build/gradle-home/caches/modules-2
+          key: ${{ steps.gradle-modules.outputs.cache-primary-key }}

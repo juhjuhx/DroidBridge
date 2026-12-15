@@ -278,8 +278,8 @@ impl QuickShareEngine {
         let deadline = Instant::now() + timeout;
         loop {
             match tokio::time::timeout_at(deadline, channels.endpoint_rx.recv()).await {
-                Ok(Ok(endpoint)) if endpoint.present != Some(false) => return Some(endpoint),
-                Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => {}
+                Ok(Ok(endpoint)) => return Some(endpoint),
+                Ok(Err(broadcast::error::RecvError::Lagged(_))) => {}
                 Ok(Err(broadcast::error::RecvError::Closed)) | Err(_) => return None,
             }
         }

@@ -38,6 +38,7 @@ flowchart LR
 - `GET /api/events` 在落後時送 `resync`。呼叫端重新拉取快照。資料要由管理 API 與協議證據支持。
 - 從管理介面儲存的裝置名稱，在 Runtime 下次啟動時作為 LocalSend 接收、探索與送出所使用的共同名稱。已在途的操作維持其啟動時的 LocalSend 名稱。
 - LocalSend 探索重新綁定時，UDP 公告與接收的 HTTPS register 使用新網路世代。先清除前世代的 LocalSend 群播觀察，保留手動對端、其他協議和活動傳輸。
+- 管理頁可見時每約 25 秒沿用公告流程，隱藏時暫停。只有成功核對 TLS 指紋的探測可更新 60 秒可傳送期限。相同提示可在失敗或忙碌後重新觸發有限反向探測。
 
 依據 [API routes](crates/daemon/src/api.rs) 與 [共用 WebUI](web/app.js)。
 
@@ -79,7 +80,15 @@ flowchart LR
 
 依據 [BlueZ 5.79 審查記錄](docs/05_QA/evidence/p1/obex-bluez-5.79-review.md)。
 
+同一批 LocalSend 檔案共用一個 v2 session、一次接收同意。傳送前重驗端點，以檔案 ID 對應權杖，逐檔串流並保存各自結果。未取得權杖的檔案不傳送。取消任一進行中項目會停止該 session 的未完成傳輸，已完成項目保留原結果。已建立的 session 不因探索 TTL 到期而改選端點或重新邀請。HTTP 200 僅表示協議確認。
+
+送出端的 cancelled 表示本機中止傳送，無法保證對端已刪除部分內容。以 macOS LocalSend CLI 1.19.0 作接收端的 TLS 同機測試中，傳送途中取消後，接收目錄在 CLI 正常退出後仍留有未完整檔案。請在接收端核對大小與雜湊後再使用。
+
 ## Quick Share 出站
+
+- 選配 RQS 的 LAN 端點需有完整 mDNS 服務、有效 IP、非零埠及明確在場事件。只有 ID 的移除事件立即撤銷路由。相同服務重複觀察僅延長 30 秒有效期，重新出現須重新選取。以名稱組成 ID 的 BLE 提示不作為 LAN 傳送身分。
+
+- 管理頁隨 `endpoint` 傳送選取時的 `expected_key`。若與目前引擎端點不同（包含網路世代），回傳 HTTP 409，保留來源並要求重新選擇。缺少 expected_key 或傳入 null 時由 JSON 解碼拒絕。LocalSend 與 Quick Share 在取得傳送資源前均由 registry 和路由引擎檢查檔案類型、大小、方向與授權。
 
 - 共用發送表單選擇活躍 Quick Share 端點，提交對應來源 ID。選配引擎的端點 ID、位址和埠須與 registry 快照吻合。
 - Quick Share API 受理後回傳工作 `id`。同一 ID 在 TransferJobs 快照與 SSE 使用。取消採用現有工作入口，等候中的工作可直接終結，進入引擎的工作依引擎結果處理。
@@ -96,12 +105,15 @@ flowchart LR
 
 ## LocalSend 設備探索
 
+- UDP 與 HTTPS register 的別名只供顯示。`/api/peers` 的 `displayName` 可為 null，最多 64 個 Unicode 純量值。名稱改變通知 SSE，單純 TTL 延長不重送。相同名稱不能合併端點或充當信任依據。主頁保留指紋摘要、位址和埠，完整路由使用 EndpointKey。
+- Android 前景持有多播鎖，離開前景時釋放。管理頁隱藏滿一個 LocalSend 觀察週期（60 秒）後回到前景，透過既有公告入口重新探索一次，不自動重送或更換收件裝置。
+
 - 群播觀察保留 `announce` 語義。收到 HTTPS `announce: true` 時，回覆 UDP 封包來源及實際公告埠的 `/api/localsend/v2/register`。回覆使用既有 LocalSend 身分及接收埠，TLS 握手先核對公告指紋。單次請求上限一秒，並行上限四筆。
 - `announce: false` 只更新觀察。資料傳輸仍由各自工作、來源租約及接收者同意控制。註冊表示發現，檔案最終落盤以工作結果為準。
 - Runtime 停止時中止公告與在途註冊，等待上游 UDP listener 及本地登錄工作完成。已由管理請求保留的引用在停止後拒絕公告。
 - 網路 watch 比對每張介面的完整 IPv4、IPv6 位址集合。偵測到實際變更或系統恢復時，先停止舊 UDP 探索，再用同一 LocalSend 身分及實際接收埠重綁定。沒有可用介面時回報 discovery_failed，下一次網路變更再嘗試。Runtime 停止會等候 watcher，避免退出途中發布新一代服務。
 - `network_changed` 與 `network_resumed` 在撤下受影響的舊世代後發布。管理頁重新讀取 `/api/peers` 並清除失效的選擇，使用者須明確選擇另一個目標。
-- UDP 公告與 HTTPS register 更新同一份 LocalSend Registry。端點新增、重新出現或能力狀態變動後發出 `localsend_peers_changed`，管理頁以 `/api/peers` 更新清單。單純延長 TTL 沿用目前畫面。
+- UDP 公告與入站 HTTPS register 只建立 Seen，不能覆蓋或延長有效的可用端點。主動 TLS register 成功且指紋一致後才標示 ReadyToOffer。反向探測並行上限四筆，同一 EndpointKey 在五秒內不重複排入，最多保留 64 筆近期嘗試。成功確認後十五秒內不回探。若前次失敗或忙碌，後續相同提示可再次觸發探測。端點新增、重新出現或能力狀態變動後發出 `localsend_peers_changed`，管理頁以 `/api/peers` 更新清單。單純延長 TTL 沿用目前畫面。
 - `/api/scan` 的 `announced` 代表 LocalSend 公告流程是否走完。設備清單以 `/api/peers` 為準，可傳送資格仍需端點證據及使用者同意。
 
 依據 [LocalSend discovery](crates/adapters/src/localsend_discovery.rs) 與 [LocalSend v2.2](https://github.com/localsend/protocol/blob/main/README.md#31-multicast-udp-default)。
@@ -129,3 +141,5 @@ flowchart LR
 - 回復失敗保留擁有權和重試入口，阻擋新分享。程序被強制終止及實體網卡行為仍待驗。Wi-Fi Direct 與 AP+STA 另有原始驗收條件。
 
 依據 [Guest Runtime](crates/daemon/src/guest_access.rs)、[NetworkManager adapter](crates/platform/src/hotspot.rs) 與 [Chromium 和程序退出證據](docs/05_QA/evidence/p1/softap-guest-browser.log)。
+
+LocalSend v2 遠端取消須符合已連線的 TLS 憑證指紋、含介面範圍的對端位址及工作階段。送出端另核對網路世代。接收端取消只中止未完成的內容，已完成檔案保留。取消通知逾時或 HTTP 回應均不能證明對端已回收資料。

@@ -2,7 +2,7 @@
 //! Only the known group/port/service is used; no address or port range scanning.
 
 use crate::localsend::{peer_endpoint, record_peer, LocalIdentity, LocalSendSender};
-use bridge_core::Registry;
+use bridge_core::{BridgeError, EndpointKey, Registry};
 use localsend::http::server::PeerIp;
 use localsend::model::discovery::{DeviceType, ProtocolType, PROTOCOL_VERSION_V2};
 pub use localsend::multicast::DEFAULT_MULTICAST_GROUP_V6;
@@ -91,14 +91,20 @@ impl LocalSendDiscovery {
         let stopping = CancellationToken::new();
         let stop_events = stopping.clone();
         let projection = tokio::spawn(async move {
-            let mut replies = JoinSet::new();
+            let mut replies = JoinSet::<(EndpointKey, String, Result<String, BridgeError>)>::new();
             loop {
                 let event = tokio::select! {
                     biased;
                     _ = stop_events.cancelled() => break,
                     Some(result) = replies.join_next() => {
-                        if let Err(error) = result {
-                            tracing::warn!(%error, "LocalSend register reply task failed");
+                        match result {
+                            Ok((key, alias, Ok(_))) => {
+                                if record_peer(&registry, key, &alias, true) {
+                                    peers_changed();
+                                }
+                            }
+                            Ok((_, _, Err(error))) => tracing::debug!(%error, "LocalSend register failed"),
+                            Err(error) => tracing::warn!(%error, "LocalSend register task failed"),
                         }
                         continue;
                     }
@@ -123,25 +129,19 @@ impl LocalSendDiscovery {
                         ) else {
                             continue;
                         };
-                        if announce {
-                            if replies.len() < MAX_REGISTER_REPLIES {
-                                let sender = sender.clone();
-                                let alias = reply_alias.clone();
-                                let target = key.clone();
-                                replies.spawn(async move {
-                                    if let Err(error) = sender.probe(
-                                        &target.address, target.port, &alias,
-                                        Some(target.service_instance), REGISTER_TIMEOUT
-                                    ).await {
-                                        tracing::debug!(%error, "LocalSend discovery register reply failed");
-                                    }
-                                });
-                            } else {
-                                tracing::debug!("LocalSend discovery register reply limit reached");
-                            }
-                        }
-                        if record_peer(&registry, key) {
+                        if record_peer(&registry, key.clone(), &message.alias, false) {
                             peers_changed();
+                        }
+                        if announce && replies.len() < MAX_REGISTER_REPLIES {
+                            let sender = sender.clone();
+                            let alias = reply_alias.clone();
+                            replies.spawn(async move {
+                                let result = sender.probe(
+                                    &key.address, key.port, &alias,
+                                    Some(key.service_instance.clone()), REGISTER_TIMEOUT
+                                ).await;
+                                (key, message.alias, result)
+                            });
                         }
                     }
                     MulticastEvent::SocketsFailed => {
@@ -177,20 +177,27 @@ impl LocalSendDiscovery {
     }
 
     pub async fn stop(&self) {
+        let start = std::time::Instant::now();
+        let mark = |stage: &str| tracing::info!(stage, elapsed_us = start.elapsed().as_micros() as u64, "shutdown_phase");
         self.stopping.cancel();
         if let Some(tx) = self.stop_tx.lock().unwrap().take() {
             let _ = tx.send(());
         }
 
         let mut projection = self.projecting.lock().await;
-        self.handle.wait_stopped().await;
+        // Release any outstanding announce socket clones before measuring
+        // completion of the receiver loops and the final socket close.
         let _burst = self.announcing.lock().await;
+        mark("announce_quiesced");
+        self.handle.wait_stopped().await;
+        mark("multicast_closed");
         if let Some(task) = projection.as_mut() {
             if let Err(error) = task.await {
                 tracing::warn!(%error, "LocalSend discovery event task failed");
             }
             projection.take();
         }
+        mark("projection_joined");
     }
 }
 
@@ -288,7 +295,14 @@ mod tests {
             "announce:false must not create a register"
         );
 
+        assert!(!local_registry.peers()[0].capability.is_ready());
         packet["announce"] = true.into();
+        packet["fingerprint"] = "AB".repeat(32).into();
+        source.send_to(packet.to_string().as_bytes(), destination).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), peer_updates.recv()).await.unwrap().unwrap();
+        tokio::time::sleep(REGISTER_TIMEOUT).await;
+        assert!(local_registry.peers().iter().all(|p| !p.capability.is_ready()));
+        assert!(remote_registry.is_empty(), "mismatched TLS must not register");
         packet["fingerprint"] = remote_identity.fingerprint.to_ascii_lowercase().into();
         source
             .send_to(packet.to_string().as_bytes(), destination)
@@ -303,6 +317,10 @@ mod tests {
             }
         })
         .await;
+        tokio::time::timeout(Duration::from_secs(2), peer_updates.recv()).await.unwrap().unwrap();
+        let ready: Vec<_> = local_registry.peers().into_iter().filter(|p| p.capability.is_ready()).collect();
+        assert_eq!(ready.len(), 1);
+        assert!(ready[0].observation.key.service_instance.eq_ignore_ascii_case(&remote_identity.fingerprint));
         discovery.stop().await;
         receiver.stop().await;
         let peer = outcome.expect("announcement must trigger a real TLS /register response");
@@ -311,6 +329,7 @@ mod tests {
             peer.observation.key.service_instance,
             local_identity.fingerprint
         );
+        assert_eq!(peer.display_name.as_deref(), Some("replying-fixture"));
         assert_eq!(peer.observation.key.port, 43210);
         let rebound = std::net::UdpSocket::bind(("0.0.0.0", discovery_port));
         assert!(
@@ -360,7 +379,7 @@ mod tests {
         );
         let peer = registry_b.peers()[0].clone();
         assert_eq!(peer.observation.key.protocol, Protocol::LocalSend);
-        assert!(peer.capability.is_ready());
+        assert!(!peer.capability.is_ready(), "no HTTPS receiver was started");
         b.stop().await;
         a.stop().await;
     }

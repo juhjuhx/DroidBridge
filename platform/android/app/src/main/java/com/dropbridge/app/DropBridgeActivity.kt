@@ -8,6 +8,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.util.Log
 import android.os.CancellationSignal
 import android.widget.Button
 import android.widget.LinearLayout
@@ -237,10 +239,42 @@ class DropBridgeActivity : AppCompatActivity() {
         if (savedInstanceState == null) pendingIncoming = intent
     }
 
+    // Only visible discovery needs unfiltered Wi-Fi multicast. The foreground
+    // service keeps active transfers alive without holding this radio resource.
+    private var discoveryLock: WifiManager.MulticastLock? = null
+
+    private fun enableDiscovery() {
+        val wifi = applicationContext.getSystemService(WifiManager::class.java) ?: return
+        val lock = wifi.createMulticastLock("DropBridgeDiscovery")
+        try {
+            lock.acquire()
+            discoveryLock = lock
+            Log.i("DropBridgeDiscovery", "foreground multicast held=${lock.isHeld}")
+        } catch (error: SecurityException) {
+            Log.w("DropBridgeDiscovery", "Wi-Fi multicast unavailable", error)
+            Toast.makeText(this, "無法啟用 Wi-Fi 多播探索，可使用手動連線", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun disableDiscovery() {
+        discoveryLock?.let {
+            it.release()
+            Log.i("DropBridgeDiscovery", "foreground multicast held=${it.isHeld}")
+        }
+        discoveryLock = null
+    }
+
+    override fun onStop() {
+        disableDiscovery()
+        super.onStop()
+    }
+
     override fun onStart() {
         super.onStart()
+        enableDiscovery()
         val started = JSONObject(BridgeJni.startDaemon(filesDir.absolutePath))
         if (started.has("error")) {
+            disableDiscovery()
             web.loadData("<h2>DropBridge failed to start</h2><p>${started.getString("error")}</p>", "text/html", "utf-8")
         } else {
             folderButton.isEnabled = true

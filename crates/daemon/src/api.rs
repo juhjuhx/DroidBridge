@@ -53,7 +53,18 @@ struct ObexSendBody {
 #[derive(Debug, Deserialize)]
 struct QuickShareSendBody {
     endpoint: String,
+    expected_key: bridge_core::EndpointKey,
     source_ids: Vec<String>,
+}
+
+#[test]
+fn quickshare_send_requires_selected_endpoint() {
+    for body in [
+        serde_json::json!({"endpoint":"peer","source_ids":["file"]}),
+        serde_json::json!({"endpoint":"peer","source_ids":["file"],"expected_key":null}),
+    ] {
+        assert!(serde_json::from_value::<QuickShareSendBody>(body).is_err());
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -234,6 +245,7 @@ async fn peers(State(app): State<App>) -> Json<Value> {
         .map(|p| {
             json!({
                 "key": p.observation.key,
+                "displayName": p.display_name,
                 "status": p.capability.status,
                 "source": p.observation.source,
                 "expiresAt": p.observation.expires_at,
@@ -358,7 +370,7 @@ async fn transfer_status(State(app): State<App>, Path(id): Path<String>) -> Resp
 
 async fn transfer_cancel(State(app): State<App>, Path(id): Path<String>) -> Response {
     match uuid::Uuid::parse_str(&id) {
-        Ok(uuid) => Json(json!({ "cancelled": app.cancel_transfer(uuid) })).into_response(),
+        Ok(uuid) => Json(json!({ "cancelled": app.request_transfer_cancel(uuid).await })).into_response(),
         Err(_) => StatusCode::BAD_REQUEST.into_response(),
     }
 }
@@ -368,7 +380,7 @@ async fn cancel(State(app): State<App>, Path(id): Path<String>) -> Response {
         return StatusCode::BAD_REQUEST.into_response();
     };
     if app.transfer_status(uuid).is_some() {
-        return Json(json!({ "id": id, "cancelled": app.cancel_transfer(uuid) })).into_response();
+        return Json(json!({ "id": id, "cancelled": app.request_transfer_cancel(uuid).await })).into_response();
     }
     match app.sessions.cancel(uuid) {
         CancelOutcome::Cancelled | CancelOutcome::AlreadyCancelled => {
@@ -459,17 +471,14 @@ async fn send_batch(
     if body.items.is_empty() || body.items.len() > 64 {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let mut out = Vec::new();
-    for item in body.items {
-        if item.file.contains('/') || item.file.contains('\\') || item.file.contains("..") {
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-        match app.prepare_send(&item.file, &body.endpoint, item.source_id.clone()) {
-            Ok(value) => out.push(value),
-            Err(error) => return (StatusCode::CONFLICT, error.to_string()).into_response(),
-        }
+    if body.items.iter().any(|item| item.file.contains(['/', '\\']) || item.file.contains("..")) {
+        return StatusCode::BAD_REQUEST.into_response();
     }
-    Json(json!({ "jobs": out })).into_response()
+    let items = body.items.into_iter().map(|item| (item.file, item.source_id));
+    match app.prepare_batch(&body.endpoint, items) {
+        Ok(jobs) => Json(json!({ "jobs": jobs })).into_response(),
+        Err(error) => (StatusCode::CONFLICT, error.to_string()).into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -580,7 +589,7 @@ async fn quickshare_send(
 ) -> Response {
     #[cfg(feature = "quickshare")]
     {
-        match app.quickshare_send(&body.endpoint, body.source_ids).await {
+        match app.quickshare_send(&body.endpoint, &body.expected_key, body.source_ids).await {
             Ok(value) => Json(value).into_response(),
             Err(bridge_core::BridgeError::NoRoute) => StatusCode::CONFLICT.into_response(),
             Err(bridge_core::BridgeError::InvalidFilename) => {
@@ -944,10 +953,11 @@ mod tests {
             .unwrap()
             .iter()
             .map(|entry| {
+                assert_eq!(entry["displayName"], "fixture-sender");
                 assert_eq!(entry["key"]["service_instance"], peer.fingerprint);
                 assert_eq!(entry["key"]["address"], address);
                 assert_eq!(entry["key"]["interface_id"], interface);
-                assert_eq!(entry["status"], "ReadyToOffer");
+                assert_eq!(entry["status"], "Seen");
                 entry["key"]["port"].as_u64().unwrap()
             })
             .collect::<Vec<_>>();

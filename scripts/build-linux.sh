@@ -19,7 +19,7 @@ if [ -n "${DROPBRIDGE_TOOLS:-}" ]; then
 fi
 profile=${DROPBRIDGE_BUILD_PROFILE:-release}
 source_sha=$(python3 "$root/scripts/source_sha.py" --print-only)
-cargo build --locked --features obex-bluez,owly-probe --profile "$profile" --target "$target" -p bridge-daemon
+dropbridge_run cargo build --locked --features obex-bluez,owly-probe --profile "$profile" --target "$target" -p bridge-daemon
 test "$(python3 "$root/scripts/source_sha.py" --print-only)" = "$source_sha"
 case "$profile" in dev) dir=debug ;; *) dir=$profile ;; esac
 out=$DROPBRIDGE_OUTPUT_DIR
@@ -35,4 +35,4 @@ cp -R docs/licenses "$tmp/$package/docs/"
 cp third_party/localsend/LICENSE "$tmp/$package/third_party/localsend/"
 printf '%s\n' "$source_sha" > "$tmp/$package/SOURCE_TREE_SHA256.txt"
 chmod 755 "$tmp/$package/bridge-daemon" "$tmp/$package/start-dropbridge.sh"
-COPYFILE_DISABLE=1 tar -czf "$out/$package.tar.gz" -C "$tmp" "$package"
+COPYFILE_DISABLE=1 dropbridge_run tar -czf "$out/$package.tar.gz" -C "$tmp" "$package"

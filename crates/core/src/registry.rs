@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 #[derive(Clone, Debug)]
 pub struct Peer {
+    /// Untrusted discovery label. Never part of route selection or peer identity.
+    pub display_name: Option<String>,
     pub observation: Observation,
     pub capability: Capability,
 }
@@ -40,21 +42,38 @@ impl Registry {
         observation: Observation,
         capability: Capability,
     ) -> bool {
+        self.observe_named(observation, capability, None)
+    }
+
+    pub fn observe_named(
+        &self,
+        observation: Observation,
+        capability: Capability,
+        display_name: Option<String>,
+    ) -> bool {
         if observation.expires_at <= observation.observed_at {
             return false;
         }
         let now = observation.observed_at;
         let source = observation.source;
         let status = capability.status;
-        let old = self.peers.lock().unwrap().insert(
+        let mut peers = self.peers.lock().unwrap();
+        // Hints cannot replace or prolong a live, proven transport.
+        if status == PeerState::Seen && peers.get(&observation.key).is_some_and(|old|
+            old.capability.is_ready() && !old.observation.is_stale(now)) {
+            return false;
+        }
+        let old = peers.insert(
             observation.key.clone(),
             Peer {
+                display_name: display_name.clone(),
                 observation,
                 capability,
             },
         );
         old.is_none_or(|peer| {
             peer.observation.is_stale(now)
+                || peer.display_name != display_name
                 || peer.observation.source != source
                 || peer.capability.status != status
         })
@@ -197,6 +216,35 @@ mod tests {
             limits: Limits::default(),
             source: DiscoverySource::Mdns,
         }
+    }
+
+    #[test]
+    fn rename_changes_presence_but_ttl_refresh_does_not() {
+        let registry = Registry::new();
+        let endpoint = key(Protocol::LocalSend, "lan", 1);
+        let observe = |at, name: &str| {
+            registry.observe_named(observation(endpoint.clone(), at, 30), ready(), Some(name.into()))
+        };
+        assert!(observe(1, "Studio"));
+        assert!(!observe(2, "Studio"));
+        assert!(observe(3, "客廳"));
+        assert_eq!(registry.len(), 1);
+        let peer = registry.resolve(&endpoint, 32).unwrap();
+        assert_eq!(peer.display_name.as_deref(), Some("客廳"));
+        assert!(registry.resolve(&endpoint, 33).is_err());
+    }
+
+    #[test]
+    fn hints_neither_downgrade_nor_extend_confirmed_endpoints() {
+        let registry = Registry::new();
+        let endpoint = key(Protocol::LocalSend, "lan", 1);
+        let mut hint = ready();
+        hint.status = PeerState::Seen;
+        assert!(registry.observe_named(observation(endpoint.clone(), 1, 10), ready(), None));
+        assert!(!registry.observe_named(observation(endpoint.clone(), 9, 60), hint.clone(), None));
+        assert!(registry.resolve(&endpoint, 10).unwrap().capability.is_ready());
+        assert!(registry.observe_named(observation(endpoint.clone(), 11, 60), hint, None));
+        assert!(!registry.resolve(&endpoint, 12).unwrap().capability.is_ready());
     }
 
     #[test]

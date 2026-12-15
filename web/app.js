@@ -6,6 +6,7 @@ const I18N = {
   'zh-TW': {
     send: '發送', devices: '附近裝置', guest: 'Guest', settings: '設定', history: '記錄', transfer: '傳輸',
     waiting: '等待遠端接收同意', noPeer: '請先探索或加入目標', choosePeer: '請選擇目標', rescan: '重新探索', stop: '停止分享',
+    nearbyTargets: '附近可傳送的裝置', targetLost: '原目標已失效，請重新選擇。', detectedOnly: '已偵測到裝置，目前沒有可傳送的目標。',
     peersEmpty: '目前沒有已探索的裝置。', peersUnavailable: '暫時無法載入附近裝置。',
     transfersEmpty: '目前沒有傳輸工作。', consentsEmpty: '目前沒有待同意的請求。', historyEmpty: '目前沒有傳輸記錄。',
     listUnavailable: '暫時無法讀取資料。連線恢復後將重新同步。', transferProgress: '傳輸進度',
@@ -21,6 +22,7 @@ const I18N = {
   en: {
     send: 'Send', devices: 'Nearby devices', guest: 'Guest', settings: 'Settings', history: 'History', transfer: 'Transfer',
     waiting: 'Waiting for remote consent', noPeer: 'Discover or add a target first', choosePeer: 'Select a target', rescan: 'Rescan', stop: 'Stop sharing',
+    nearbyTargets: 'Available nearby devices', targetLost: 'Target unavailable. Select again.', detectedOnly: 'Devices detected, none ready to receive.',
     peersEmpty: 'No devices discovered yet.', peersUnavailable: 'Nearby devices could not be loaded.',
     transfersEmpty: 'There are no transfers.', consentsEmpty: 'No requests are waiting for consent.', historyEmpty: 'There is no transfer history.',
     listUnavailable: 'Could not load this list. It will update after reconnection.', transferProgress: 'Transfer progress',
@@ -63,7 +65,7 @@ function capabilityLabel(p, activeQuickSharePeers) {
   if (p.key.protocol === 'QuickShare') {
     const { service_instance, address, port } = p.key;
     const active = activeQuickSharePeers.some(peer =>
-      peer.id === service_instance && peer.address === address && peer.port === port);
+      peer.id === service_instance && peer.address === address && peer.port === port && peer.epoch === p.key.epoch);
     return active && p.status === 'ReadyToOffer' ? 'READY_TO_SEND' : 'DISCOVERED_ONLY';
   }
   if (p.key.protocol !== 'LocalSend') return 'DISCOVERED_ONLY';
@@ -74,6 +76,49 @@ function capabilityLabel(p, activeQuickSharePeers) {
 function t(key) { return (I18N[lang] || I18N['zh-TW'])[key] || key; }
 
 let readyPeers = [];
+
+function renderTargets(peers, quickShare, unavailable = false) {
+  const group = el('send-endpoint');
+  const current = group.querySelector(':checked')?.value;
+  el('target-heading').textContent = t('nearbyTargets');
+  el('target-rescan').textContent = t('rescan');
+  readyPeers = peers.filter(p => p.label === 'READY_TO_SEND' &&
+    ['SendOnly', 'SendReceive'].includes(p.direction) && p.auth && p.auth !== 'None' &&
+    p.contentKinds?.includes('File'));
+  const old = new Map([...group.querySelectorAll('input')].map(input => [input.value, input]));
+  for (const {key, displayName} of readyPeers) {
+    const value = JSON.stringify(key);
+    let input = old.get(value);
+    if (!input) {
+      input = node('input');
+      input.type = 'radio';
+      input.name = 'recipient';
+      input.value = value;
+      const label = node('label');
+      label.append(input, node('span'));
+      group.append(label);
+    }
+    old.delete(value);
+    const name = key.protocol === 'QuickShare'
+      ? quickShare.find(p => p.id === key.service_instance && p.address === key.address && p.port === key.port)?.name
+      : displayName;
+    const identity = key.service_instance;
+    const text = input.nextElementSibling;
+    const shortId = identity.length > 24 ? identity.slice(0, 12) + '…' + identity.slice(-8) : identity;
+    text.replaceChildren(node('bdi', name || shortId));
+    const detail = node('div', key.protocol + ' · ' + key.address + ':' + key.port, 'hint');
+    if (name) detail.append(' · ', node('bdi', shortId));
+    text.append(detail);
+    text.title = endpointLabel({key});
+  }
+  for (const input of old.values()) input.parentElement.remove();
+  group.removeAttribute('aria-busy');
+  updateSend();
+  el('target-status').textContent = unavailable ? t('peersUnavailable')
+    : current && old.has(current) ? t('targetLost')
+    : readyPeers.length ? '' : t(peers.length ? 'detectedOnly' : 'noPeer');
+}
+el('send-endpoint').addEventListener('change', () => { el('target-status').textContent = ''; updateSend(); });
 let selectedSources = [];
 let sourceRevision = 0;
 let nativeSystemShare = false;
@@ -163,13 +208,7 @@ async function refresh() {
     const peers = (peerData.peers || []).map(peer => ({
       ...peer, label: capabilityLabel(peer, qsRunning ? (qsData.peers || []) : []),
     }));
-    readyPeers = peers.filter(peer => peer.label === 'READY_TO_SEND');
-    const select = el('send-endpoint');
-    const current = select.value;
-    const prompt = new Option(t(readyPeers.length ? 'choosePeer' : 'noPeer'), '');
-    prompt.disabled = true;
-    select.replaceChildren(prompt, ...readyPeers.map(p => new Option(endpointLabel(p), JSON.stringify(p.key))));
-    select.value = readyPeers.some(p => JSON.stringify(p.key) === current) ? current : '';
+    renderTargets(peers, qsData.peers || []);
     const cards = peers.map(p => {
       const card = node('div', null, 'card');
       card.append(node('strong', endpointLabel(p)),
@@ -250,6 +289,7 @@ async function refresh() {
       ...(consentData.history || []).map(h =>
         node('div', `incoming ${h.sender} · ${h.files.join(', ')} · ${h.decision}`, 'row'))], 'historyEmpty');
   } catch (error) {
+    renderTargets([], [], true);
     el('connection').textContent = controller.signal.aborted ? t('snapshotTimeout') : `error: ${error.message}`;
     for (const id of ['peers', 'transfers', 'consents', 'history']) {
       if (el(id).hasAttribute('aria-busy')) {
@@ -272,6 +312,7 @@ function browserShareData() {
 }
 
 function renderSelected() {
+  updateSend();
   const button = el('system-share');
   button.hidden = !nativeSystemShare && !browserShareData();
   button.disabled = sharing || !selectedSources.length;
@@ -341,28 +382,44 @@ tabs.forEach((tab, index) => {
   });
 });
 
+let submitting = false;
+function selectedPeer() {
+  const key = el('send-endpoint').querySelector(':checked')?.value;
+  return readyPeers.find(peer => JSON.stringify(peer.key) === key);
+}
+function sharedFiles() {
+  return el('send-advanced').open ? el('send-file').value.split(',').map(s => s.trim()).filter(Boolean) : [];
+}
+function updateSend() {
+  const peer = selectedPeer();
+  const manual = peer?.key.protocol === 'LocalSend' && sharedFiles().length;
+  el('send-form').querySelector('button').disabled = submitting || !peer || !(selectedSources.length || manual);
+}
+el('send-file').addEventListener('input', updateSend);
+el('send-advanced').addEventListener('toggle', updateSend);
 el('send-form').addEventListener('submit', async event => {
   event.preventDefault();
   const button = event.currentTarget.querySelector('button[type="submit"]');
   if (button.disabled) return;
-  button.disabled = true;
+  submitting = true;
+  updateSend();
   el('send-result').textContent = t('submittingTransfer');
   try {
-    const peer = readyPeers.find(p => JSON.stringify(p.key) === el('send-endpoint').value);
+    const peer = selectedPeer();
     if (!peer) throw new Error(t(readyPeers.length ? 'choosePeer' : 'noPeer'));
     if (peer.key.protocol === 'QuickShare') {
       const source_ids = selectedSources.map(source => source.id);
       if (!source_ids.length) throw new Error(t('noFiles'));
       const result = await api('/api/quickshare/send', {
         method: 'POST',
-        body: JSON.stringify({ endpoint: peer.key.service_instance, source_ids }),
+        body: JSON.stringify({ endpoint: peer.key.service_instance, expected_key: peer.key, source_ids }),
       });
       el('send-result').textContent = `Quick Share · ${t('queued')} · ${result.endpoint}`;
       return;
     }
     const targets = selectedSources.length
       ? selectedSources.map(s => ({ file: s.name, source_id: s.id }))
-      : el('send-file').value.split(',').map(s => s.trim()).filter(Boolean).map(file => ({ file }));
+      : sharedFiles().map(file => ({ file }));
     if (!targets.length) throw new Error(t('noFiles'));
     const result = await api('/api/send/batch', {
       method: 'POST',
@@ -371,7 +428,7 @@ el('send-form').addEventListener('submit', async event => {
     el('send-result').textContent = `${targets.length} file(s): ${t('waiting')} (${result.jobs.map(j => j.id).join(', ')})`;
     refresh();
   } catch (error) { el('send-result').textContent = error.message; }
-  finally { button.disabled = false; }
+  finally { submitting = false; updateSend(); }
 });
 
 for (const [id, path] of [['native-pick', '/api/sources/pick'], ['folder-pick', '/api/sources/pick?folder=true']]) {
@@ -603,22 +660,36 @@ el('stop-guest').onclick = async () => {
     updateHotspotControls();
   }
 };
-el('rescan').onclick = async event => {
-  const button = event.currentTarget;
-  const feedback = el('discovery-feedback');
-  button.disabled = true;
-  feedback.hidden = false;
-  feedback.textContent = t('scanning');
+let lastAnnouncement = Date.now();
+async function rescan(automatic = false) {
+  const buttons = [el('rescan'), el('target-rescan')];
+  if (stopped || buttons[0].disabled) return;
+  lastAnnouncement = Date.now();
+  const notices = [el('discovery-feedback'), el('target-scan-feedback')];
+  for (const button of buttons) button.disabled = true;
+  const show = text => {
+    if (automatic === true) return;
+    for (const notice of notices) {
+      notice.hidden = false;
+      notice.textContent = text;
+    }
+  };
+  show(t('scanning'));
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 10000);
   try {
-    const result = await api('/api/scan');
-    feedback.textContent = t(result.announced ? 'scanDone' : 'scanUnavailable');
+    const result = await api('/api/scan', { signal: controller.signal });
+    show(t(result.announced ? 'scanDone' : 'scanUnavailable'));
     await refresh();
   } catch (error) {
-    feedback.textContent = `${t('scanFailed')} ${error.message}`;
+    if (automatic === true) console.warn('Discovery refresh failed', error.message);
+    else show(t('scanFailed') + ' ' + error.message);
   } finally {
-    button.disabled = false;
+    clearTimeout(deadline);
+    for (const button of buttons) button.disabled = false;
   }
-};
+}
+el('rescan').onclick = el('target-rescan').onclick = rescan;
 
 el('qs-start').onclick = async () => {
   try { await api('/api/quickshare/start', { method: 'POST' }); await refresh(); }
@@ -676,10 +747,30 @@ function stream() {
   };
   source.onopen = () => { el('connection').textContent = 'connected'; refresh(); };
   source.onerror = () => { el('connection').textContent = 'reconnecting…'; };
-  reconnectPoll = setInterval(() => { if (source && source.readyState !== EventSource.OPEN) refresh(); }, 5000);
+  reconnectPoll = setInterval(() => {
+    if (document.hidden) return;
+    if (source && source.readyState !== EventSource.OPEN) refresh();
+    // Two opportunities to renew pinned evidence within each 60s TTL.
+    if (Date.now() - lastAnnouncement >= 24000) rescan(true);
+  }, 5000);
 }
 
 refresh();
 stream();
 window.addEventListener('pagehide', disconnectStream);
 window.addEventListener('pageshow', event => { if (event.persisted) stream(); });
+
+// Android can keep the daemon alive while the foreground multicast lock
+// is released. After a LocalSend observation lifetime, request one new burst.
+let hiddenAt;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt = Date.now();
+    return;
+  }
+  if (hiddenAt === undefined || stopped) return;
+  const elapsed = Date.now() - hiddenAt;
+  hiddenAt = undefined;
+  refresh();
+  if (elapsed >= 24000 || Date.now() - lastAnnouncement >= 24000) rescan(true);
+});

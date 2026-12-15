@@ -34,12 +34,12 @@ for sdk in $SDKS; do
     iphoneos) target=aarch64-apple-ios;;
     iphonesimulator) case "$SIMULATOR_ARCH" in arm64) target=aarch64-apple-ios-sim;; x86_64) target=x86_64-apple-ios;; *) exit 2;; esac;;
   esac
-  rustup target add "$target"
+  dropbridge_target "$target"
   sdk_path=$(xcrun --sdk "$sdk" --show-sdk-path)
   minimum=$(rustc --target "$target" --print deployment-target)
   echo "$target $minimum SDKROOT=$sdk_path"
   [ "$minimum" = "IPHONEOS_DEPLOYMENT_TARGET=$IPHONEOS_DEPLOYMENT_TARGET" ] || exit 1
-  SDKROOT="$sdk_path" cargo build -p dropbridge-mobile --lib --release --locked --target "$target"
+  SDKROOT="$sdk_path" dropbridge_run cargo build -p dropbridge-mobile --lib --release --locked --target "$target"
   slice="$OUT/$target"
   mkdir -p "$slice"
   cp "$CARGO_TARGET_DIR/$target/release/libdropbridge_mobile.a" "$slice/"
@@ -49,10 +49,10 @@ for sdk in $SDKS; do
 done
 [ "$STAGE" != lib ] || exit 0
 scratch=$(mktemp -d "$BUILD/build.XXXXXX"); trap 'rm -rf "$scratch"' EXIT
-xcodebuild -create-xcframework "$@" -output "$scratch/DropBridge.xcframework"
+dropbridge_run xcodebuild -create-xcframework "$@" -output "$scratch/DropBridge.xcframework"
 rm -rf "$BUILD/DropBridge.xcframework"
 mv "$scratch/DropBridge.xcframework" "$BUILD/"
-ditto -c -k --keepParent "$BUILD/DropBridge.xcframework" "$OUT/DropBridge.xcframework.zip"
+dropbridge_run ditto -c -k --keepParent "$BUILD/DropBridge.xcframework" "$OUT/DropBridge.xcframework.zip"
 [ "$STAGE" != framework ] || exit 0
 command -v xcodegen >/dev/null || { echo 'XCFramework 已完成；組建 App 需要 xcodegen。' >&2; exit 1; }
 project="$scratch/project"
@@ -67,15 +67,15 @@ for sdk in $SDKS; do
     iphoneos) dest=iOS; arch=arm64;;
     iphonesimulator) dest='iOS Simulator'; arch=$SIMULATOR_ARCH;;
   esac
-  xcodebuild -project DropBridge.xcodeproj -scheme DropBridge -derivedDataPath "$DROPBRIDGE_IOS_DERIVED_DATA" \
+  dropbridge_run xcodebuild -project DropBridge.xcodeproj -scheme DropBridge -derivedDataPath "$DROPBRIDGE_IOS_DERIVED_DATA" \
     -destination "generic/platform=$dest" -sdk "$sdk" -configuration Debug "ARCHS=$arch" CODE_SIGNING_ALLOWED=NO build
   app="$DROPBRIDGE_IOS_DERIVED_DATA/Build/Products/Debug-$sdk/DropBridge.app"
   test -x "$app/DropBridge"
   file "$app/DropBridge"
-  ditto -c -k --keepParent "$app" "$OUT/DropBridge-$sdk-unsigned.app.zip"
+  dropbridge_run ditto -c -k --keepParent "$app" "$OUT/DropBridge-$sdk-unsigned.app.zip"
   if [ "$sdk" = iphoneos ]; then
     mkdir -p "$scratch/ipa/Payload"
     ditto "$app" "$scratch/ipa/Payload/DropBridge.app"
-    ditto -c -k "$scratch/ipa" "$OUT/DropBridge-iphoneos-unsigned.ipa"
+    dropbridge_run ditto -c -k "$scratch/ipa" "$OUT/DropBridge-iphoneos-unsigned.ipa"
   fi
 done

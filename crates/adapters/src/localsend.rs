@@ -70,7 +70,9 @@ pub struct LocalSendReceiverConfig {
 }
 
 pub struct LocalSendReceiver {
-    handle: ServerHandle,
+    sender: LocalSendSender,
+    handle: Arc<ServerHandle>,
+    projection: Option<(oneshot::Sender<()>, tokio::task::JoinHandle<()>)>,
     identity: LocalIdentity,
     stop_tx: Option<oneshot::Sender<()>>,
     registry: Arc<Registry>,
@@ -104,7 +106,7 @@ impl LocalSendReceiver {
             event_tx,
         };
         let info = ClientInfo {
-            alias: config.alias,
+            alias: config.alias.clone(),
             version: PROTOCOL_VERSION_V2.to_string(),
             device_model: None,
             device_type: Some(DeviceType::Desktop),
@@ -146,18 +148,68 @@ impl LocalSendReceiver {
         let consent_tx = config.consent_tx.clone();
         let storage = config.storage.clone();
 
-        tokio::spawn(async move {
-            while let Some(event) = event_rx.recv().await {
+        let sender = LocalSendSender::new(identity.clone(), config.alias, port);
+        let outbound = sender.clone();
+        let (end, mut stopped) = oneshot::channel();
+        let projection = tokio::spawn(async move {
+            let mut inbound = tokio::task::JoinSet::<()>::new();
+            let mut recent = std::collections::HashMap::<EndpointKey, std::time::Instant>::new();
+            let mut probes = tokio::task::JoinSet::<(EndpointKey, String, Result<String, BridgeError>)>::new();
+            loop {
+                let event = tokio::select! {
+                    _ = &mut stopped => break,
+                    Some(result) = inbound.join_next() => {
+                        if let Err(error) = result {
+                            tracing::error!(%error, "LocalSend inbound worker failed");
+                        }
+                        continue;
+                    }
+                    Some(result) = probes.join_next() => {
+                        match result {
+                            Ok((key, alias, Ok(_))) => {
+                                let epoch = registration_epoch.lock().unwrap();
+                                if key.epoch == *epoch && record_peer(&registration_registry, key, &alias, true) {
+                                    peers_changed();
+                                }
+                            }
+                            Ok((_, _, Err(error))) => tracing::debug!(%error, "reverse registration failed"),
+                            Err(error) => tracing::warn!(%error, "registration task failed"),
+                        }
+                        continue;
+                    }
+                    event = event_rx.recv() => match event {
+                        Some(event) => event,
+                        None => break,
+                    }
+                };
                 match event {
                     ServerEventV2::Register { ip, info } => {
-                        let changed = {
-                            let epoch = registration_epoch.lock().unwrap();
-                            peer_endpoint(ip, info.fingerprint, info.port, info.protocol, *epoch)
-                                .is_some_and(|key| record_peer(&registration_registry, key))
-                        };
-                        if changed {
+                        let epoch = registration_epoch.lock().unwrap();
+                        let Some(key) = peer_endpoint(ip, info.fingerprint, info.port, info.protocol, *epoch)
+                            else { continue };
+                        // An inbound register does not prove the advertised listener.
+                        if record_peer(&registration_registry, key.clone(), &info.alias, false) {
                             peers_changed();
                         }
+                        // A repeated hint may be our first chance after saturation
+                        // or a failed handshake. Suppress reciprocal register loops.
+                        let now = now_secs();
+                        if probes.len() >= 4 || registration_registry.resolve(&key, now).is_ok_and(|peer|
+                            peer.capability.is_ready() && now.saturating_sub(peer.observation.observed_at) < 15
+                        ) {
+                            continue;
+                        }
+                        recent.retain(|_, at| at.elapsed() < Duration::from_secs(5));
+                        if recent.len() >= 64 || recent.contains_key(&key) {
+                            continue;
+                        }
+                        recent.insert(key.clone(), std::time::Instant::now());
+                        let sender = sender.clone();
+                        probes.spawn(async move {
+                            let result = sender.probe(&key.address, key.port, &sender.alias,
+                                Some(key.service_instance.clone()), Duration::from_secs(1)).await;
+                            (key, info.alias, result)
+                        });
                     }
                     ServerEventV2::PrepareUpload {
                         session_id,
@@ -171,29 +223,38 @@ impl LocalSendReceiver {
                             .duration_since(std::time::SystemTime::now()).unwrap_or_default();
                         let mut decision_tx = decision_tx;
                         let (tx, rx) = oneshot::channel::<bool>();
+                        let Some(total_bytes) = files.values().try_fold(0u64, |sum, f| sum.checked_add(f.size)) else {
+                            let _ = decision_tx.send(PrepareUploadDecisionV2::Decline);
+                            continue;
+                        };
                         let request = ConsentRequest {
                             session_id: session_id.clone(),
                             sender: info.alias,
                             files: files.values().map(|file| file.file_name.clone()).collect(),
-                            total_bytes: files.values().map(|f| f.size).sum(),
+                            total_bytes,
                             expires_at,
                             decision: tx,
                         };
-                        let accepted = tokio::select! {
-                            biased;
-                            _ = decision_tx.closed() => continue,
-                            _ = tokio::time::sleep(remaining) => false,
-                            result = async {
-                                if consent_tx.send(request).await.is_err() { return false; }
-                                rx.await.unwrap_or(false)
-                            } => result && now_secs() < expires_at,
-                        };
-                        let decision = if accepted {
-                            PrepareUploadDecisionV2::Accept(files.into_keys().collect())
-                        } else {
-                            PrepareUploadDecisionV2::Decline
-                        };
-                        let _ = decision_tx.send(decision);
+                        // Keep the event loop responsive to outgoing cancellations while
+                        // the user considers an unrelated incoming offer.
+                        let consent_tx = consent_tx.clone();
+                        inbound.spawn(async move {
+                            let accepted = tokio::select! {
+                                biased;
+                                _ = decision_tx.closed() => return,
+                                _ = tokio::time::sleep(remaining) => false,
+                                result = async {
+                                    if consent_tx.send(request).await.is_err() { return false; }
+                                    rx.await.unwrap_or(false)
+                                } => result && now_secs() < expires_at,
+                            };
+                            let decision = if accepted {
+                                PrepareUploadDecisionV2::Accept(files.into_keys().collect())
+                            } else {
+                                PrepareUploadDecisionV2::Decline
+                            };
+                            let _ = decision_tx.send(decision);
+                        });
                     }
                     ServerEventV2::FileUpload {
                         session_id,
@@ -214,7 +275,7 @@ impl LocalSendReceiver {
                                 continue;
                             }
                         };
-                        tokio::spawn(async move {
+                        inbound.spawn(async move {
                             let chunks = futures::stream::unfold(binary_rx, |mut rx| async move {
                                 rx.recv().await.map(|chunk| (Ok::<_, std::io::Error>(chunk), rx))
                             });
@@ -239,19 +300,32 @@ impl LocalSendReceiver {
                     ServerEventV2::PrepareUploadAborted { session_id } => {
                         tracing::debug!("prepare-upload aborted: {session_id}");
                     }
-                    ServerEventV2::CancelReceived { ip, session_id } => {
-                        tracing::debug!("cancel from {ip} for {session_id}");
+                    ServerEventV2::CancelReceived { ip, session_id, fingerprint } => {
+                        let epoch = *registration_epoch.lock().unwrap();
+                        let key = (epoch, ip.to_string(), fingerprint, session_id);
+                        if let Some(stop) = sender.active.lock().unwrap().get(&key) {
+                            stop.cancel();
+                        }
                     }
                     ServerEventV2::ListenerFailed { error } => {
                         tracing::error!("LocalSend listener failed: {error}");
                     }
                 }
             }
+            probes.shutdown().await;
+            // Server shutdown closes pending decisions and body channels. Drain
+            // spool writers so partial-file cleanup finishes before stop returns.
+            while let Some(result) = inbound.join_next().await {
+                if let Err(error) = result {
+                    tracing::error!(%error, "LocalSend inbound shutdown failed");
+                }
+            }
         });
 
-        let _ = port;
         Ok(Self {
-            handle,
+            handle: Arc::new(handle),
+            sender: outbound,
+            projection: Some((end, projection)),
             identity,
             stop_tx: Some(stop_tx),
             registry: config.registry,
@@ -271,6 +345,10 @@ impl LocalSendReceiver {
             );
             *epoch = next;
         }
+    }
+
+    pub fn sender(&self) -> LocalSendSender {
+        self.sender.clone()
     }
 
     pub fn port(&self) -> u16 {
@@ -293,10 +371,36 @@ impl LocalSendReceiver {
             let _ = tx.send(());
         }
         self.handle.wait_stopped().await;
+        if let Some((end, task)) = self.projection.take() {
+            let _ = end.send(());
+            if let Err(error) = task.await {
+                tracing::warn!(%error, "LocalSend event processor failed");
+            }
+        }
     }
 
-    pub async fn cancel_session(&self, session_id: &str) -> bool {
-        self.handle.cancel_v2_session(session_id).await
+    pub fn cancel_session(&self, session_id: &str) -> impl std::future::Future<Output = bool> + Send + 'static {
+        let handle = self.handle.clone();
+        let sender = self.sender.clone();
+        let id = session_id.to_owned();
+        async move {
+            let Some((ip, port, pin)) = handle.cancel_v2_with_peer(&id).await else { return false };
+            // Local cancellation is committed even when peer notification fails.
+            let notify = async {
+                let pin = pin.ok_or_else(|| "missing client certificate".to_string())?;
+                if port == 0 { return Err("sender has no listener".to_string()) }
+                let client = LsHttpClient::new(&sender.identity.private_key_pem,
+                    &sender.identity.certificate_pem, LsHttpClientVersion::V2, Some(pin), None)
+                    .map_err(|e| e.to_string())?;
+                client.cancel(ProtocolType::Https, &ip.to_string(), port, &id).await.map_err(|e| e.to_string())
+            };
+            match tokio::time::timeout(Duration::from_secs(2), notify).await {
+                Ok(Ok(())) => {},
+                Ok(Err(error)) => tracing::warn!(%error, "LocalSend cancelled locally, sender state unknown"),
+                Err(_) => tracing::warn!("LocalSend cancelled locally, sender notification timed out"),
+            }
+            true
+        }
     }
 }
 
@@ -335,19 +439,23 @@ pub(crate) fn peer_endpoint(
 }
 
 /// UDP advertisements and HTTPS register publish the same LocalSend observation.
-pub(crate) fn record_peer(registry: &Registry, key: EndpointKey) -> bool {
+pub(crate) fn record_peer(registry: &Registry, key: EndpointKey, alias: &str, confirmed: bool) -> bool {
+    // Cap the unauthenticated advertisement and exclude direction overrides.
+    let name: String = alias.trim().chars().filter(|&c| {
+        !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    }).take(64).collect();
     let now = now_secs();
-    registry.upsert_with_presence_change(
+    registry.observe_named(
         Observation {
             key,
             source: DiscoverySource::Multicast,
             observed_at: now,
             expires_at: now + 60,
-            evidence: EvidenceLevel::Resolved,
+            evidence: if confirmed { EvidenceLevel::Resolved } else { EvidenceLevel::Seen },
             rssi_hint: None,
         },
         Capability {
-            status: PeerState::ReadyToOffer,
+            status: if confirmed { PeerState::ReadyToOffer } else { PeerState::Seen },
             direction: Direction::SendReceive,
             auth: bridge_core::AuthMode::PerSessionConsent,
             transport: Transport::Lan,
@@ -358,11 +466,24 @@ pub(crate) fn record_peer(registry: &Registry, key: EndpointKey) -> bool {
             },
             source: DiscoverySource::Multicast,
         },
+        (!name.is_empty()).then_some(name),
     )
+}
+
+// Scope is implicit in the receiver instance. PeerIp preserves the IPv6 zone.
+// The wire event has no source service port, so ambiguous bindings are refused.
+type CancelKey = (u64, String, String, String);
+type ActiveSends = std::sync::Mutex<HashMap<CancelKey, tokio_util::sync::CancellationToken>>;
+struct Binding<'a>(&'a ActiveSends, CancelKey);
+impl Drop for Binding<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
+    }
 }
 
 #[derive(Clone)]
 pub struct LocalSendSender {
+    active: Arc<ActiveSends>,
     identity: LocalIdentity,
     alias: String,
     port: u16,
@@ -371,6 +492,7 @@ pub struct LocalSendSender {
 impl LocalSendSender {
     pub fn new(identity: LocalIdentity, alias: String, port: u16) -> Self {
         Self {
+            active: Default::default(),
             identity,
             alias,
             port,
@@ -430,6 +552,23 @@ impl LocalSendSender {
         cancel: tokio_util::sync::CancellationToken,
         connect_timeout: Duration,
     ) -> Result<Receipt, BridgeError> {
+        let mut receipt = None;
+        self.send_batch(endpoint, vec![(path.to_owned(), progress)], cancel, connect_timeout,
+            || {}, |_, result| receipt = Some(result)).await?;
+        receipt.ok_or_else(|| BridgeError::Protocol("missing file outcome".into()))
+    }
+
+    /// One v2 offer. File IDs, not names or map iteration order, bind each
+    /// returned token to its source. Only report completed HTTP responses.
+    pub async fn send_batch<P: Fn(u64) + Send + 'static>(
+        &self,
+        endpoint: &EndpointKey,
+        items: Vec<(PathBuf, P)>,
+        cancel: tokio_util::sync::CancellationToken,
+        connect_timeout: Duration,
+        mut hashing: impl FnMut() + Send,
+        mut finish: impl FnMut(usize, Receipt) + Send,
+    ) -> Result<(), BridgeError> {
         let expected = if endpoint.service_instance.is_empty() {
             None
         } else {
@@ -440,95 +579,173 @@ impl LocalSendSender {
             &self.identity.certificate_pem,
             LsHttpClientVersion::V2,
             expected,
-            Some(connect_timeout),
+            None,
         )
         .map_err(|e| BridgeError::Protocol(e.to_string()))?;
 
-        let token = uuid::Uuid::new_v4().to_string();
-        let register = self.registration(&self.alias);
-        let registered = client
-            .register(
-                ProtocolType::Https,
-                &endpoint.address,
-                endpoint.port,
-                register.clone(),
-            )
-            .await
-            .map_err(|e| BridgeError::Protocol(format!("register failed: {e}")))?;
-
-        let metadata = tokio::fs::metadata(path).await?;
-        let mut source = tokio::fs::File::open(path).await?;
-        let (size, sha256) = hash_stream(&mut source, metadata.len()).await?;
-        drop(source);
-        let file_id = uuid::Uuid::new_v4().to_string();
-        let file_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file")
-            .to_string();
-        let file_dto = FileDto {
-            id: file_id.clone(),
-            file_name,
-            size,
-            file_type: "application/octet-stream".into(),
-            sha256: Some(sha256),
-            preview: None,
-            metadata: None,
-        };
+        let cancelled = || BridgeError::Protocol("send cancelled".into());
         let mut files = HashMap::new();
-        files.insert(file_id.clone(), file_dto);
-        let prepared = match client
-            .prepare_upload(
-                ProtocolType::Https,
-                &endpoint.address,
-                endpoint.port,
-                registered.public_key.clone(),
-                PrepareUploadRequestDto {
-                    info: register,
-                    files,
-                },
-                None,
-                cancel.clone(),
-            )
-            .await
-        {
+        let mut ordered = Vec::with_capacity(items.len());
+        for (path, progress) in items {
+            let (size, sha256) = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(cancelled()),
+                result = async {
+                    let mut source = tokio::fs::File::open(&path).await?;
+                    let size = source.metadata().await?.len();
+                    hash_stream(&mut source, size, &mut hashing).await
+                } => result?,
+            };
+            let id = uuid::Uuid::new_v4().to_string();
+            let file_name = path.file_name().and_then(|s| s.to_str())
+                .ok_or(BridgeError::InvalidFilename)?.to_owned();
+            files.insert(id.clone(), FileDto {
+                id: id.clone(), file_name, size, file_type: "application/octet-stream".into(),
+                sha256: Some(sha256.clone()), preview: None, metadata: None,
+            });
+            ordered.push((id, path, progress, size, sha256));
+        }
+        let register = self.registration(&self.alias);
+        // Limit registration, not the total duration of a large upload.
+        let registered = tokio::select! {
+            _ = cancel.cancelled() => return Err(cancelled()),
+            result = tokio::time::timeout(connect_timeout, client.register(
+                ProtocolType::Https, &endpoint.address, endpoint.port, register.clone(),
+            )) => result.map_err(|_| BridgeError::Protocol("register timed out".into()))?
+                .map_err(|e| BridgeError::Protocol(format!("register failed: {e}")))?,
+        };
+        let prepared = match client.prepare_upload(
+            ProtocolType::Https, &endpoint.address, endpoint.port, registered.public_key.clone(),
+            PrepareUploadRequestDto { info: register, files }, None, cancel.clone(),
+        ).await {
             Ok(result) => result,
             Err(localsend::http::client::ClientError::StatusCode(error)) if error.status == 403 => {
-                return Ok(Receipt { protocol_ack: false, detail: "receiver rejected offer (403)".into() });
+                for i in 0..ordered.len() {
+                    finish(i, Receipt { protocol_ack: false, detail: "receiver rejected offer (403)".into() });
+                }
+                return Ok(());
+            }
+            Err(localsend::http::client::ClientError::StatusCode(error)) if error.status == 409 => {
+                return Err(BridgeError::Protocol("receiver busy (409)".into()));
             }
             Err(error) => return Err(BridgeError::Protocol(format!("prepare-upload failed: {error}"))),
         };
         if prepared.status_code != 200 {
             return Err(BridgeError::Protocol(format!("prepare-upload status {}", prepared.status_code)));
         }
-        let response = prepared
-            .response
+        let response = prepared.response
             .ok_or_else(|| BridgeError::Protocol("missing prepare response".into()))?;
-        let token_for_file = response
-            .files
-            .get(&file_id)
-            .ok_or_else(|| BridgeError::Protocol("file declined".into()))?;
-
-        client
-            .upload(
-                ProtocolType::Https,
-                &endpoint.address,
-                endpoint.port,
-                registered.public_key,
-                &response.session_id,
-                &file_id,
-                token_for_file,
-                FileContent::Path(path.to_path_buf()),
-                progress,
-                cancel,
-            )
-            .await
-            .map_err(|e| BridgeError::Protocol(format!("upload failed: {e}")))?;
-        let _ = token;
-        Ok(Receipt {
-            protocol_ack: true,
-            detail: "LocalSend v2 upload HTTP 200 (protocol ACK, not receiver hash)".into(),
-        })
+        let fingerprint = registered.cert_fingerprint.filter(|pin| !pin.is_empty())
+            .ok_or_else(|| BridgeError::Protocol("missing TLS fingerprint".into()))?;
+        if response.session_id.is_empty() {
+            return Err(BridgeError::Protocol("empty LocalSend session".into()));
+        }
+        let key = (endpoint.epoch, endpoint.address.clone(), fingerprint, response.session_id.clone());
+        let remote = tokio_util::sync::CancellationToken::new();
+        {
+            let mut active = self.active.lock().unwrap();
+            let std::collections::hash_map::Entry::Vacant(entry) = active.entry(key.clone()) else {
+                return Err(BridgeError::Protocol("duplicate active peer session".into()));
+            };
+            entry.insert(remote.clone());
+        }
+        let _binding = Binding(&self.active, key);
+        let mut accepted = Vec::new();
+        for (index, (id, path, progress, size, digest)) in ordered.into_iter().enumerate() {
+            match response.files.get(&id) {
+                Some(token) if !token.is_empty() => accepted.push((index, id, path, progress, token, size, digest)),
+                _ => finish(index, Receipt { protocol_ack: false, detail: "file declined".into() }),
+            }
+        }
+        for (index, id, path, progress, token, size, digest) in accepted {
+            // Own the reader in this future. The upstream Path variant detaches
+            // a task that can outlive the job's SourceLease on cancellation.
+            let attempt = async {
+                let (tx, rx) = mpsc::channel(2);
+                let upload = client.upload(
+                    ProtocolType::Https, &endpoint.address, endpoint.port, registered.public_key.clone(),
+                    &response.session_id, &id, token, FileContent::Stream(rx), progress, cancel.clone(),
+                );
+                tokio::pin!(upload);
+                let produce = async {
+                    let mut source = tokio::fs::File::open(&path).await?;
+                    let changed = || BridgeError::Protocol("source changed after offer".into());
+                    if source.metadata().await?.len() != size { return Err(changed()); }
+                    let mut hash = Sha256::new();
+                    let mut remaining = size;
+                    // Withhold the final chunk and EOF until the offered digest matches.
+                    loop {
+                        let mut chunk = vec![0; remaining.min(128 * 1024) as usize];
+                        source.read_exact(&mut chunk).await?;
+                        hash.update(&chunk);
+                        remaining -= chunk.len() as u64;
+                        if remaining == 0 {
+                            if source.read(&mut [0]).await? != 0 || hex::encode(hash.finalize()) != digest {
+                                return Err(changed());
+                            }
+                            if !chunk.is_empty() {
+                                tx.send(chunk.into()).await.map_err(|_| BridgeError::Protocol("upload closed early".into()))?;
+                            }
+                            return Ok(());
+                        }
+                        tx.send(chunk.into()).await.map_err(|_| BridgeError::Protocol("upload closed early".into()))?;
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err(cancelled()),
+                    reply = &mut upload => Err(BridgeError::Protocol(match reply {
+                        Ok(()) => "receiver acknowledged before end of stream".into(),
+                        Err(error) => format!("upload failed: {error}"),
+                    })),
+                    read = produce => match read {
+                        Err(error) => Err(error),
+                        Ok(()) => {
+                            drop(tx);
+                            upload.await.map_err(|error| BridgeError::Protocol(format!("upload failed: {error}")))
+                        }
+                    },
+                }
+            };
+            // Closing the body and notifying the sender use separate TLS connections.
+            // Keep the authenticated binding live through the existing cleanup deadline.
+            let upload_and_cleanup = async {
+                let error = match attempt.await {
+                    Ok(()) => return Ok(()),
+                    Err(error) => error,
+                };
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+                let notification = match tokio::time::timeout_at(deadline, client.cancel(
+                    ProtocolType::Https, &endpoint.address, endpoint.port, &response.session_id,
+                )).await {
+                    Ok(Ok(())) => "cancel request sent".to_string(),
+                    Ok(Err(e)) => format!("cancel request failed: {e}"),
+                    Err(_) => "cancel request timed out".into(),
+                };
+                if !cancel.is_cancelled() {
+                    tokio::select! {
+                        _ = cancel.cancelled() => {},
+                        _ = tokio::time::sleep_until(deadline) => {},
+                    }
+                }
+                Err(BridgeError::Protocol(format!(
+                    "{error}; {notification}; remote cleanup unknown"
+                )))
+            };
+            tokio::select! {
+                biased;
+                _ = remote.cancelled(), if !cancel.is_cancelled() => {
+                    cancel.cancel();
+                    return Err(BridgeError::Protocol("receiver cancelled; remote cleanup unknown".into()));
+                }
+                result = upload_and_cleanup => result?,
+            }
+            finish(index, Receipt {
+                protocol_ack: true,
+                detail: "LocalSend v2 upload HTTP 200 (protocol ACK, not receiver hash)".into(),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -537,6 +754,7 @@ impl LocalSendSender {
 async fn hash_stream<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     expected_size: u64,
+    mut activity: impl FnMut(),
 ) -> Result<(u64, String), BridgeError> {
     let mut buffer = vec![0u8; 128 * 1024];
     let mut hasher = Sha256::new();
@@ -549,6 +767,7 @@ async fn hash_stream<R: tokio::io::AsyncRead + Unpin>(
         if n == 0 {
             break;
         }
+        activity();
         hasher.update(&buffer[..n]);
         total += n as u64;
         if total > expected_size {
@@ -572,11 +791,111 @@ mod integrity_tests {
     use std::io::Cursor;
 
     #[tokio::test]
+    async fn localsend_registration_cancel_binds_tls_session_and_retires_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        let config = |name: &str| LocalSendReceiverConfig {
+            bind_port: 0, alias: name.into(), spool_root: dir.path().join(name),
+            registry: Arc::new(Registry::new()), consent_tx: tx.clone(), epoch: 1,
+            identity: None, storage: None,
+        };
+        let mut local = LocalSendReceiver::start(config("local")).await.unwrap();
+        let mut peer = LocalSendReceiver::start(config("peer")).await.unwrap();
+        let sender = local.sender();
+        let mut endpoint = peer.endpoint();
+        endpoint.address = "127.0.0.1".into();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let mut completed = Vec::new();
+        let items = ["首.txt", "middle", "last"].into_iter().map(|name| {
+            let path = dir.path().join(name);
+            if name == "middle" {
+                std::fs::File::create(&path).unwrap().set_len(32 * 1024 * 1024).unwrap();
+            } else {
+                std::fs::write(&path, name).unwrap();
+            }
+            (path, |_: u64| {})
+        }).collect();
+        let send = sender.send_batch(&endpoint, items, stop.clone(), Duration::from_secs(5),
+            || {}, |index, receipt| { assert!(receipt.protocol_ack); completed.push(index); });
+        let control = async {
+            let offer = rx.recv().await.unwrap();
+            let id = offer.session_id;
+            offer.decision.send(true).unwrap();
+            while !dir.path().join("peer/首.txt").exists() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            let client = |who: &LocalIdentity| LsHttpClient::new(&who.private_key_pem,
+                &who.certificate_pem, LsHttpClientVersion::V2,
+                Some(local.identity.fingerprint.clone()), None).unwrap();
+            let wrong = client(&LocalIdentity::generate().unwrap());
+            wrong.cancel(ProtocolType::Https, "127.0.0.1", local.port(), &id).await.unwrap();
+            let valid = client(&peer.identity);
+            valid.cancel(ProtocolType::Https, "127.0.0.1", local.port(), "other").await.unwrap();
+            assert!(!stop.is_cancelled());
+            // Use the product cancellation path. The body can close before the callback.
+            assert!(peer.cancel_session(&id).await);
+            stop.cancelled().await;
+            // A late duplicate must not resurrect the retired binding.
+            valid.cancel(ProtocolType::Https, "127.0.0.1", local.port(), &id).await.unwrap();
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(send, control)
+        }).await.expect("authenticated cancellation must interrupt the batch");
+        assert!(result.unwrap_err().to_string().contains("receiver cancelled"));
+        assert_eq!(completed, [0]);
+        assert!(sender.active.lock().unwrap().is_empty());
+        peer.stop().await;
+        local.stop().await;
+        assert_eq!(std::fs::read(dir.path().join("peer/首.txt")).unwrap(), "首.txt".as_bytes());
+        assert_eq!(std::fs::read_dir(dir.path().join("peer")).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn localsend_registration_recovers_same_hint_after_failed_reverse_tls() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::new());
+        let (tx, _rx) = mpsc::channel(1);
+        let config = |port, identity, peers| LocalSendReceiverConfig {
+            bind_port: port, alias: "same alias".into(), spool_root: dir.path().to_owned(),
+            registry: peers, consent_tx: tx.clone(), epoch: 1,
+            identity: Some(identity), storage: None,
+        };
+        let identity = LocalIdentity::generate().unwrap();
+        let mut local = LocalSendReceiver::start(config(0, LocalIdentity::generate().unwrap(),
+            registry.clone())).await.unwrap();
+        let unavailable = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = unavailable.local_addr().unwrap().port();
+        let sender = LocalSendSender::new(identity.clone(), "same alias".into(), port);
+        let register = || sender.probe("127.0.0.1", local.port(), "same alias",
+            Some(local.endpoint().service_instance), Duration::from_secs(2));
+        register().await.unwrap();
+        let (socket, _) = tokio::time::timeout(Duration::from_secs(2), unavailable.accept())
+            .await.unwrap().unwrap();
+        drop(socket);
+        drop(unavailable);
+        tokio::time::sleep(Duration::from_millis(5100)).await;
+        let peer = registry.peers().pop().unwrap();
+        assert!(!peer.capability.is_ready());
+        let mut remote = LocalSendReceiver::start(config(port, identity, Arc::new(Registry::new())))
+            .await.unwrap();
+        register().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !registry.resolve(&peer.observation.key, now_secs()).is_ok_and(|p| p.capability.is_ready()) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.expect("unchanged hint should retry after listener recovery");
+        local.advance_network_epoch(2);
+        assert!(registry.resolve(&peer.observation.key, now_secs()).is_err());
+        remote.stop().await;
+        local.stop().await;
+    }
+
+    #[tokio::test]
     async fn bounded_hash_matches_sha256_without_whole_file_buffer() {
         let payload = vec![7u8; 1024 * 1024 + 17];
         let expected = hex::encode(Sha256::digest(&payload));
         let mut reader = Cursor::new(payload.clone());
-        let (size, sha256) = hash_stream(&mut reader, payload.len() as u64)
+        let (size, sha256) = hash_stream(&mut reader, payload.len() as u64, || {})
             .await
             .unwrap();
         assert_eq!(size, payload.len() as u64);
@@ -587,7 +906,7 @@ mod integrity_tests {
     async fn hash_detects_source_changed_mid_stream() {
         let payload = b"stable-prefix";
         let mut reader = Cursor::new(payload.to_vec());
-        assert!(hash_stream(&mut reader, payload.len() as u64 + 1)
+        assert!(hash_stream(&mut reader, payload.len() as u64 + 1, || {})
             .await
             .is_err());
     }

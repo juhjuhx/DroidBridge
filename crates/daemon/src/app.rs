@@ -32,6 +32,9 @@ mod guest_access;
 #[cfg(feature = "airdrop")]
 #[path = "airdrop.rs"]
 mod airdrop;
+#[cfg(feature = "airdrop")]
+#[path = "airdrop_tls.rs"]
+pub mod airdrop_tls;
 use std::time::{Duration, Instant};
 #[cfg(feature = "obex-bluez")]
 use tokio::io::AsyncReadExt;
@@ -235,7 +238,6 @@ pub(crate) struct QsReceiveState {
 pub(crate) struct QsEndpointState {
     info: bridge_adapters::quickshare::EndpointInfo,
     key: EndpointKey,
-    last_seen: Instant,
 }
 
 #[cfg(feature = "quickshare")]
@@ -287,11 +289,10 @@ impl Drop for NativeStage {
     }
 }
 
-#[derive(Clone)]
 struct LocalSendWork {
     path: PathBuf,
     endpoint: EndpointKey,
-    source_id: Option<String>,
+    _lease: Option<SourceLease>,
 }
 
 pub(crate) struct TransferRuntime {
@@ -304,6 +305,7 @@ pub(crate) struct TransferRuntime {
 
 #[derive(Default)]
 struct TransferJobs {
+    outbound: tokio::task::JoinSet<()>,
     incoming: HashMap<Uuid, Value>,
     active: HashMap<Uuid, TransferRuntime>,
     history: VecDeque<(Uuid, Value)>,
@@ -500,6 +502,10 @@ impl App {
                 }
                 app.expire_discovery_peers();
                 if resumed || !changed.is_empty() {
+                    #[cfg(feature = "quickshare")]
+                    for (_, peer) in app.qs_endpoints.lock().unwrap().drain() {
+                        app.registry.remove(&peer.key);
+                    }
                     app.rebind_mdns().await;
                     if let Some(config) = &mut local_send {
                         config.epoch += 1;
@@ -591,6 +597,9 @@ impl App {
 
     pub(crate) fn expire_discovery_peers(&self) {
         let expired = self.registry.prune(now_secs());
+        #[cfg(feature = "quickshare")]
+        self.qs_endpoints.lock().unwrap().retain(|_, peer|
+            self.registry.resolve(&peer.key, now_secs()).is_ok());
         if expired != 0 {
             self.emit("peers_expired", json!({ "count": expired }));
         }
@@ -1449,48 +1458,7 @@ impl App {
                     } => endpoint,
                 };
                 if let Some(endpoint) = endpoint {
-                    use bridge_core::{DiscoverySource, EvidenceLevel, Observation};
-                    let key = bridge_adapters::quickshare::endpoint_key(&endpoint, 1);
-                    let endpoint_id = key.service_instance.clone();
-                    let now = now_secs();
-                    discover_app.registry.upsert(
-                        Observation {
-                            key: key.clone(),
-                            source: DiscoverySource::Mdns,
-                            observed_at: now,
-                            expires_at: now + 30,
-                            evidence: EvidenceLevel::Resolved,
-                            rssi_hint: None,
-                        },
-                        bridge_adapters::quickshare::capability(),
-                    );
-                    let previous = discover_app.qs_endpoints.lock().unwrap().insert(
-                        endpoint_id.clone(),
-                        QsEndpointState {
-                            info: endpoint,
-                            key: key.clone(),
-                            last_seen: Instant::now(),
-                        },
-                    );
-                    if let Some(previous) = previous {
-                        if previous.key != key {
-                            discover_app.registry.remove(&previous.key);
-                        }
-                    }
-                    discover_app.emit("quickshare_endpoint", json!({ "id": endpoint_id }));
-                }
-                let stale: Vec<String> = discover_app
-                    .qs_endpoints
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter(|(_, state)| state.last_seen.elapsed() > Duration::from_secs(90))
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                for id in stale {
-                    if let Some(peer) = discover_app.qs_endpoints.lock().unwrap().remove(&id) {
-                        discover_app.registry.remove(&peer.key);
-                    }
+                    discover_app.observe_quickshare(endpoint);
                 }
             }
         });
@@ -1505,6 +1473,55 @@ impl App {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
         self.finish_quickshare_stop(&mut slot, &run, deadline).await?;
         Err(BridgeError::Protocol("Quick Share start cancelled".into()))
+    }
+
+    #[cfg(feature = "quickshare")]
+    fn observe_quickshare(&self, endpoint: bridge_adapters::quickshare::EndpointInfo) {
+        use bridge_core::{DiscoverySource, EvidenceLevel, Observation};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+        let mut key = bridge_adapters::quickshare::endpoint_key(&endpoint, 0);
+        let id = key.service_instance.clone();
+        let mut peers = self.qs_endpoints.lock().unwrap();
+        // Pinned RQS removes a service with just its ID. Its BLE ID is
+        // derived from a display name and cannot identify a LAN recipient.
+        if endpoint.present != Some(true) || endpoint.ble_addr.is_some()
+            || endpoint.id.is_empty() || endpoint.fullname.is_empty() || key.port == 0
+            || !key.address.parse::<std::net::IpAddr>().is_ok_and(|ip| !ip.is_unspecified() && !ip.is_multicast())
+        {
+            if let Some(old) = peers.remove(&id) {
+                self.registry.remove(&old.key);
+                drop(peers);
+                self.emit("quickshare_endpoint", json!({"id": id}));
+            }
+            return;
+        }
+
+        let now = now_secs();
+        let mut changed = true;
+        if let Some(old) = peers.get(&id) {
+            key.epoch = old.key.epoch;
+            if key == old.key && endpoint.fullname == old.info.fullname
+                && self.registry.resolve(&key, now).is_ok() {
+                changed = old.info.name != endpoint.name;
+            } else {
+                self.registry.remove(&old.key);
+                key.epoch = 0;
+            }
+        }
+        if key.epoch == 0 {
+            key.epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
+        }
+        self.registry.upsert(Observation {
+            key: key.clone(), source: DiscoverySource::Mdns, observed_at: now,
+            expires_at: now + 30, evidence: EvidenceLevel::Resolved, rssi_hint: None,
+        }, bridge_adapters::quickshare::capability());
+        peers.insert(id.clone(), QsEndpointState { info: endpoint, key });
+        drop(peers);
+        if changed {
+            self.emit("quickshare_endpoint", json!({"id": id}));
+        }
     }
 
     #[cfg(feature = "quickshare")]
@@ -1650,13 +1667,14 @@ impl App {
             .lock()
             .unwrap()
             .values()
-            .filter(|_| running)
+            .filter(|peer| running && self.registry.resolve(&peer.key, now_secs()).is_ok())
             .map(|state| {
                 json!({
                     "id": state.key.service_instance,
                     "name": state.info.name,
                     "address": state.key.address,
                     "port": state.key.port,
+                    "epoch": state.key.epoch,
                 })
             })
             .collect();
@@ -1672,6 +1690,7 @@ impl App {
     pub async fn quickshare_send(
         &self,
         endpoint_id: &str,
+        expected: &EndpointKey,
         source_ids: Vec<String>,
     ) -> Result<Value, BridgeError> {
         use bridge_adapters::quickshare::QsOutcome;
@@ -1688,7 +1707,7 @@ impl App {
             let state = map.get(endpoint_id).ok_or(BridgeError::NoRoute)?;
             (state.info.clone(), state.key.clone())
         };
-        if self.registry.resolve(&key, now_secs()).is_err() {
+        if expected != &key {
             return Err(BridgeError::NoRoute);
         }
         let mut paths = Vec::with_capacity(source_ids.len());
@@ -1702,6 +1721,7 @@ impl App {
             size = size.checked_add(metadata.len()).ok_or(BridgeError::QuotaExceeded)?;
             paths.push(path);
         }
+        self.file_route(&key, size)?;
         let leases = source_ids.iter()
             .map(|id| SourceLease::acquire(self.sources.clone(), id))
             .collect::<Result<Vec<_>, _>>()?;
@@ -1722,7 +1742,7 @@ impl App {
                 biased;
                 _ = cancel.cancelled() => Ok(QsOutcome::Cancelled),
                 guard = engine.lock() => match guard.as_ref() {
-                    Some(engine) if app.registry.resolve(&key, now_secs()).is_ok() => {
+                    Some(engine) if app.file_route(&key, size).is_ok() => {
                         app.mark_transfer_started(id);
                         let mut last_emitted = 0;
                         engine.send_files(info, &paths, cancel.clone(), |state, sent_bytes| {
@@ -1889,6 +1909,27 @@ impl App {
         self.publish_guest(Some(canonical), lease).await
     }
 
+    // Registry resolution checks the exact network generation and TTL. A live
+    // LAN observation permits an offer, never proof of delivery or consent.
+    fn file_route(&self, endpoint: &EndpointKey, bytes: u64) -> Result<bridge_core::Route, BridgeError> {
+        let peer = self.registry.resolve(endpoint, now_secs()).map_err(|_| BridgeError::NoRoute)?;
+        let resolved = !matches!(peer.observation.evidence, bridge_core::EvidenceLevel::Seen);
+        bridge_core::route::select_file_route(
+            vec![bridge_core::Candidate {
+                endpoint: endpoint.clone(),
+                capability: peer.capability,
+                native_receiver_without_extra_app: endpoint.protocol == Protocol::QuickShare,
+                throughput_hint: 0,
+                stable_link: resolved,
+                disruption_risk: 0.0,
+                last_success_same_environment: false,
+                same_network: resolved,
+            }],
+            &bridge_core::RoutePolicy::default(),
+            bytes,
+        ).ok_or(BridgeError::NoRoute)
+    }
+
     /// Transfer orchestrator: endpoint revalidation -> capability gate -> route
     /// -> consent. Managers never receive arbitrary local paths from the API;
     /// callers pass a file reference that must resolve inside share_dir.
@@ -1898,6 +1939,67 @@ impl App {
         endpoint: &EndpointKey,
         source_id: Option<String>,
     ) -> Result<Value, BridgeError> {
+        self.prepare_batch(endpoint, std::iter::once((file.to_owned(), source_id)))?
+            .pop().ok_or(BridgeError::InvalidFilename)
+    }
+
+    pub(crate) fn prepare_batch(
+        &self,
+        endpoint: &EndpointKey,
+        items: impl Iterator<Item = (String, Option<String>)>,
+    ) -> Result<Vec<Value>, BridgeError> {
+        let mut ids = Vec::new();
+        let mut jobs = Vec::new();
+        for (file, source) in items {
+            match self.queue_send(&file, endpoint, source) {
+                Ok((id, job)) => {
+                    ids.push(id);
+                    jobs.push(job);
+                }
+                Err(error) => {
+                    for id in ids {
+                        self.cancel_transfer(id);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        let mut transfers = self.transfers.lock().unwrap();
+        if ids.is_empty() || self.shutdown.is_cancelled() || ids.iter().any(|id|
+            transfers.active.get(id).is_none_or(|job| job.cancel.is_cancelled())) {
+            drop(transfers);
+            for id in ids { self.cancel_transfer(id); }
+            return Err(BridgeError::NoRoute);
+        }
+        let cancel = self.shutdown.child_token();
+        let mut work = Vec::new();
+        for id in ids {
+            let job = transfers.active.get_mut(&id).unwrap();
+            job.cancel = cancel.clone();
+            work.push((id, job.local_send.take().unwrap(), job.status.clone()));
+        }
+        while let Some(result) = transfers.outbound.try_join_next() {
+            if let Err(error) = result { tracing::error!(%error, "LocalSend worker failed"); }
+        }
+        let app = self.clone();
+        transfers.outbound.spawn(async move {
+            let result = app.run_batch(&work, cancel.clone()).await;
+            let ids: Vec<_> = work.iter().map(|(id, _, _)| *id).collect();
+            drop(work);
+            if let Err(error) = result {
+                let state = if cancel.is_cancelled() { "cancelled" } else { "failed" };
+                for id in ids { app.finish_transfer(id, state, &error.to_string()); }
+            }
+            app.prune_sources();
+        });
+        Ok(jobs)
+    }
+
+    fn queue_send(
+        &self, file: &str, endpoint: &EndpointKey, source_id: Option<String>,
+    ) -> Result<(Uuid, Value), BridgeError> {
+        let lease = source_id.as_deref()
+            .map(|id| SourceLease::acquire(self.sources.clone(), id)).transpose()?;
         let root = self
             .config
             .share_dir
@@ -1916,34 +2018,11 @@ impl App {
         if (source_id.is_none() && !canonical.starts_with(&root)) || !canonical.is_file() {
             return Err(BridgeError::InvalidFilename);
         }
-        let peer = self
-            .registry
-            .resolve(endpoint, now_secs())
-            .map_err(|_| BridgeError::NoRoute)?;
-        if !peer.capability.is_ready() {
+        if endpoint.protocol != Protocol::LocalSend {
             return Err(BridgeError::NoRoute);
         }
-        if endpoint.protocol != Protocol::LocalSend {
-            return Err(BridgeError::Protocol(format!(
-                "{:?} adapter not connected; use Guest fallback",
-                endpoint.protocol
-            )));
-        }
         let metadata = std::fs::metadata(&canonical)?;
-        let route = bridge_core::select_route(
-            vec![bridge_core::Candidate {
-                endpoint: endpoint.clone(),
-                capability: peer.capability.clone(),
-                native_receiver_without_extra_app: false,
-                throughput_hint: 0,
-                stable_link: true,
-                disruption_risk: 0.0,
-                last_success_same_environment: false,
-                same_network: true,
-            }],
-            &bridge_core::RoutePolicy::default(),
-        )
-        .ok_or(BridgeError::NoRoute)?;
+        let route = self.file_route(endpoint, metadata.len())?;
         let offer = bridge_core::Offer {
             file_name: canonical
                 .file_name()
@@ -1957,7 +2036,7 @@ impl App {
         };
         let id = self
             .sessions
-            .offer(offer.clone(), peer.capability, route.capability)?;
+            .offer(offer.clone(), route.capability.clone(), route.capability)?;
         self.transfers.lock().unwrap().active.insert(
             id,
             TransferRuntime {
@@ -1970,7 +2049,7 @@ impl App {
                 })),
                 cancel: self.shutdown.child_token(),
                 protocol: Protocol::LocalSend,
-                local_send: Some(LocalSendWork { path: canonical.clone(), endpoint: endpoint.clone(), source_id }),
+                local_send: Some(LocalSendWork { path: canonical.clone(), endpoint: endpoint.clone(), _lease: lease }),
                 started_at: None,
             },
         );
@@ -1981,124 +2060,77 @@ impl App {
             "transfer_prepared",
             json!({ "id": id, "file": offer.file_name, "protocol": endpoint.protocol }),
         );
-        self.start_transfer(id);
-        Ok(json!({
+        Ok((id, json!({
             "id": id,
             "status": "local_authorized",
             "offer": offer,
             "path": canonical.to_string_lossy(),
-        }))
+        })))
     }
 
-    /// Spawns the real adapter transfer after local consent. Progress comes
-    /// from the upstream LocalSend body writer, not from a timer.
-    fn start_transfer(&self, id: Uuid) -> bool {
-        let (cancel, work) = {
-            let jobs = self.transfers.lock().unwrap();
-            let Some(job) = jobs.active.get(&id) else { return false };
-            let Some(work) = job.local_send.clone() else { return false };
-            if !self.sessions.begin_transfer(id) { return false }
-            (job.cancel.clone(), work)
-        };
-        let app = self.clone();
-        tokio::spawn(async move {
-            if cancel.is_cancelled() {
-                app.finish_transfer(id, "cancelled", "send cancelled");
-                return;
+    async fn run_batch(
+        &self,
+        work: &[(Uuid, LocalSendWork, Arc<Mutex<TransferStatus>>)],
+        cancel: CancellationToken,
+    ) -> Result<(), BridgeError> {
+        for (id, _, _) in work {
+            if !self.sessions.begin_transfer(*id) {
+                return Err(BridgeError::ConsentRequired);
             }
-            // Revalidate after consent: the network may have changed.
-            if app.registry.resolve(&work.endpoint, now_secs()).is_err() {
-                app.finish_transfer(id, "failed", "endpoint expired before transfer");
-                return;
-            }
-            let source_lease = match work.source_id.as_deref()
-                .map(|id| SourceLease::acquire(app.sources.clone(), id)).transpose() {
-                Ok(lease) => lease,
-                Err(_) => {
-                    app.finish_transfer(id, "failed", "transfer source expired before use");
-                    return;
+        }
+        let endpoint = &work[0].1.endpoint;
+        if !self.registry.resolve(endpoint, now_secs())?.capability.is_ready() {
+            return Err(BridgeError::NoRoute);
+        }
+        let sender = self.sender.lock().unwrap().clone().ok_or(BridgeError::NoRoute)?;
+        let started = Instant::now();
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let items = work.iter().map(|(id, file, status)| {
+            let id = *id;
+            self.mark_transfer_started(id);
+            let status = status.clone();
+            let clock = clock.clone();
+            let app = self.clone();
+            let last = std::sync::atomic::AtomicU64::new(0);
+            (file.path.clone(), move |bytes: u64| {
+                use std::sync::atomic::Ordering::Relaxed;
+                status.lock().unwrap().bytes = bytes;
+                clock.store(started.elapsed().as_secs(), Relaxed);
+                if bytes.saturating_sub(last.load(Relaxed)) >= 1024 * 1024 {
+                    last.store(bytes, Relaxed);
+                    app.emit("transfer_progress", json!({ "id": id, "bytes": bytes }));
                 }
-            };
-            let sender = app.sender.lock().unwrap().clone();
-            let Some(sender) = sender else {
-                app.finish_transfer(id, "failed", "LocalSend sender unavailable");
-                return;
-            };
-            app.mark_transfer_started(id);
-            let status = {
-                let jobs = app.transfers.lock().unwrap();
-                jobs.active.get(&id).map(|j| j.status.clone())
-            };
-            let emit_app = app.clone();
-            let last_emit = Arc::new(std::sync::atomic::AtomicU64::new(0));
-            let last_progress = Arc::new(std::sync::atomic::AtomicU64::new(now_secs()));
-            let progress_clock = last_progress.clone();
-            let progress = move |bytes: u64| {
-                if let Some(status) = &status {
-                    status.lock().unwrap().bytes = bytes;
-                }
-                progress_clock.store(now_secs(), std::sync::atomic::Ordering::Relaxed);
-                let last = last_emit.load(std::sync::atomic::Ordering::Relaxed);
-                if bytes.saturating_sub(last) >= 1024 * 1024 {
-                    last_emit.store(bytes, std::sync::atomic::Ordering::Relaxed);
-                    emit_app.emit("transfer_progress", json!({ "id": id, "bytes": bytes }));
-                }
-            };
-            // Idle watchdog: large files may take hours, but a stalled socket
-            // is cancelled after the configured no-progress window.
-            let watchdog_progress = last_progress.clone();
-            let watchdog_cancel = cancel.clone();
-            let idle_timeout = app.config.idle_timeout;
-            let watchdog = tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                    if watchdog_cancel.is_cancelled() {
-                        break;
-                    }
-                    if now_secs().saturating_sub(
-                        watchdog_progress.load(std::sync::atomic::Ordering::Relaxed),
-                    ) >= idle_timeout.as_secs()
-                    {
-                        tracing::warn!("transfer idle timeout; cancelling");
-                        watchdog_cancel.cancel();
-                        break;
-                    }
-                }
+            })
+        }).collect();
+        // Timeout stops the I/O without marking the caller's token as user-cancelled.
+        let io = cancel.child_token();
+        let mut expired = false;
+        let transfer = sender.send_batch(endpoint, items, io.clone(), self.config.connect_timeout,
+            || clock.store(started.elapsed().as_secs(), std::sync::atomic::Ordering::Relaxed),
+            |i, receipt| {
+                self.finish_transfer(work[i].0, if receipt.protocol_ack { "completed" } else { "rejected" },
+                    &receipt.detail);
             });
-            let result = sender
-                .send_with(
-                    &work.endpoint,
-                    &work.path,
-                    progress,
-                    cancel.clone(),
-                    app.config.connect_timeout,
-                )
-                .await;
-            watchdog.abort();
-            drop(source_lease);
-            match result {
-                Ok(receipt) => {
-                    app.finish_transfer(
-                        id,
-                        if receipt.protocol_ack { "completed" } else { "rejected" },
-                        if receipt.protocol_ack {
-                            "protocol ACK (not receiver hash)"
-                        } else {
-                            receipt.detail.as_str()
-                        },
-                    );
-                }
-                Err(err) => {
-                    let cancelled = cancel.is_cancelled();
-                    app.finish_transfer(
-                        id,
-                        if cancelled { "cancelled" } else { "failed" },
-                        &err.to_string(),
-                    );
+        tokio::pin!(transfer);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut transfer => return if expired {
+                    result.map_err(|error| BridgeError::Protocol(format!("LocalSend idle timeout: {error}")))
+                } else {
+                    if io.is_cancelled() { cancel.cancel(); }
+                    result
+                },
+                _ = tokio::time::sleep(Duration::from_secs(5)), if !io.is_cancelled() => {
+                    if started.elapsed().as_secs().saturating_sub(clock.load(std::sync::atomic::Ordering::Relaxed))
+                        >= self.config.idle_timeout.as_secs() {
+                        tracing::warn!("LocalSend session idle timeout");
+                        expired = true;
+                        io.cancel();
+                    }
                 }
             }
-        });
-        true
+        }
     }
 
     fn mark_transfer_started(&self, id: Uuid) {
@@ -2124,6 +2156,8 @@ impl App {
         let mut jobs = self.transfers.lock().unwrap();
         let Some(job) = jobs.active.remove(&id) else { return };
         if job.local_send.is_some() {
+            self.sessions.cancel(id);
+        } else if job.protocol == Protocol::LocalSend {
             self.sessions.finish_transfer(id, outcome);
         }
         {
@@ -2196,6 +2230,18 @@ impl App {
         true
     }
 
+    pub async fn request_transfer_cancel(&self, id: Uuid) -> bool {
+        let inbound = self.transfers.lock().unwrap().incoming.get(&id)
+            .is_some_and(|view| view["protocol"] == "LocalSend");
+        if !inbound { return self.cancel_transfer(id) }
+        let operation = self.receiver.lock().unwrap().as_ref()
+            .map(|receiver| receiver.cancel_session(&id.to_string()));
+        match operation {
+            Some(cancel) => cancel.await,
+            None => false,
+        }
+    }
+
     pub fn cancel_transfer(&self, id: Uuid) -> bool {
         let jobs = self.transfers.lock().unwrap();
         let Some(job) = jobs.active.get(&id) else {
@@ -2216,11 +2262,15 @@ impl App {
             "local_authorized" | "sending" => {},
             _ => return false,
         }
+        let queued = job.local_send.is_some();
         status.state = "cancelling".into();
         job.cancel.cancel();
         drop(status);
         drop(jobs);
         self.emit("transfer_cancel_requested", json!({ "id": id }));
+        if queued {
+            self.finish_transfer(id, "cancelled", "cancelled before opening source");
+        }
         true
     }
 
@@ -2257,7 +2307,14 @@ impl App {
 
     /// Stops accepting work before the mobile shell releases its executor.
     pub async fn stop_embedded(&self) {
+        let start = Instant::now();
+        let mark = |stage: &str| tracing::info!(stage, elapsed_us = start.elapsed().as_micros() as u64, "shutdown_phase");
         self.shutdown.cancel();
+        let mut outbound = std::mem::take(&mut self.transfers.lock().unwrap().outbound);
+        while let Some(result) = outbound.join_next().await {
+            if let Err(error) = result { tracing::error!(%error, "LocalSend shutdown worker failed"); }
+        }
+        mark("outbound");
         #[cfg(feature = "airdrop")]
         {
             let tasks = self.air_connections.lock().unwrap().clone();
@@ -2271,10 +2328,12 @@ impl App {
                 tracing::warn!(%error, "Network interface watcher failed");
             }
         }
+        mark("watcher");
         let discovery = self.discovery.lock().unwrap().take();
         if let Some(discovery) = discovery {
             discovery.stop().await;
         }
+        mark("discovery");
         let mdns = self.mdns.lock().unwrap().take();
         if let Some(mdns) = mdns {
             if let Err(error) = mdns.stop().await {
@@ -2284,10 +2343,12 @@ impl App {
         if let Err(error) = self.stop_guest().await {
             tracing::warn!(%error, "Guest hotspot could not be restored during runtime shutdown");
         }
+        mark("guest");
         let receiver = self.receiver.lock().unwrap().take();
         if let Some(mut receiver) = receiver {
             receiver.stop().await;
         }
+        mark("receiver");
         #[cfg(feature = "quickshare")]
         if let Err(error) = self.stop_quickshare().await {
             tracing::warn!(%error, "Quick Share shutdown did not confirm complete cleanup");
@@ -2344,9 +2405,10 @@ pub async fn start(config: AppConfig) -> Result<App, BridgeError> {
     }
     crate::trace_startup("receiver", started);
     let receiver_port = result.as_ref().ok().map(LocalSendReceiver::port);
-    *app.sender.lock().unwrap() = Some(LocalSendSender::new(
-        identity.clone(), app.config.alias.clone(), receiver_port.unwrap_or(0),
-    ));
+    *app.sender.lock().unwrap() = Some(match &result {
+        Ok(receiver) => receiver.sender(),
+        Err(_) => LocalSendSender::new(identity.clone(), app.config.alias.clone(), 0),
+    });
     match result {
         Ok(receiver) => {
             app.emit(
@@ -2497,6 +2559,43 @@ mod system_share_tests {
 #[cfg(test)]
 mod discovery_lifecycle_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn queued_localsend_cancellation_and_invalid_batch_release_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(AppConfig {
+            spool_dir: dir.path().join("received"),
+            share_dir: dir.path().join("shared"),
+            ..Default::default()
+        });
+        let key = EndpointKey {
+            protocol: Protocol::LocalSend, service_instance: "A".repeat(64),
+            interface_id: "lan".into(), address: "127.0.0.1".into(), port: 53317, epoch: 1,
+        };
+        let now = now_secs();
+        let source = bridge_core::DiscoverySource::Multicast;
+        let mut cap = bridge_core::Capability::hint(source);
+        cap.status = bridge_core::PeerState::ReadyToOffer;
+        cap.auth = bridge_core::AuthMode::PerSessionConsent;
+        cap.direction = bridge_core::Direction::SendReceive;
+        cap.transport = bridge_core::Transport::Lan;
+        cap.content_kinds = vec![bridge_core::ContentKind::File];
+        app.registry.upsert(bridge_core::Observation {
+            key: key.clone(), source, observed_at: now, expires_at: now + 60,
+            evidence: bridge_core::EvidenceLevel::Resolved, rssi_hint: None,
+        }, cap);
+        let staged = app.stage_file("test.bin", Some(3), axum::body::Body::from("abc")).await.unwrap();
+        let id = staged["id"].as_str().unwrap().to_owned();
+        let (queued, _) = app.queue_send("test.bin", &key, Some(id.clone())).unwrap();
+        assert!(!app.sources.release(&id));
+        assert!(app.cancel_transfer(queued));
+        assert_eq!(app.transfer_status(queued).unwrap()["state"], "cancelled");
+        assert!(!app.sessions.can_send(queued));
+        let files = [("test.bin".into(), Some(id.clone())), ("missing".into(), None)];
+        assert!(app.prepare_batch(&key, files.into_iter()).is_err());
+        assert!(app.transfers.lock().unwrap().active.is_empty());
+        assert!(app.sources.release(&id));
+    }
 
     #[tokio::test]
     async fn discovery_tick_expires_endpoints_without_a_network_change() {
@@ -2884,6 +2983,36 @@ mod quickshare_send_tests {
     use bridge_core::{DiscoverySource, EvidenceLevel, Observation};
 
     #[tokio::test]
+    async fn withdrawal_and_reappearance_require_new_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = quickshare_app(dir.path());
+        let peer = EndpointInfo {
+            id: "192.0.2.1:9876".into(), fullname: "phone._tcp.local.".into(),
+            present: Some(true), ip: Some("192.0.2.1".into()), port: Some("9876".into()),
+            ..Default::default()
+        };
+        let mut events = app.events.subscribe();
+        app.observe_quickshare(peer.clone());
+        let original = app.qs_endpoints.lock().unwrap()[&peer.id].key.clone();
+        assert!(app.file_route(&original, 1).is_ok());
+        events.try_recv().unwrap();
+        app.observe_quickshare(peer.clone());
+        assert!(events.try_recv().is_err());
+        app.observe_quickshare(EndpointInfo { id: peer.id.clone(), ..Default::default() });
+        assert!(app.file_route(&original, 1).is_err());
+        assert!(app.qs_endpoints.lock().unwrap().is_empty());
+        events.try_recv().unwrap();
+        app.observe_quickshare(EndpointInfo { port: Some("0".into()), ..peer.clone() });
+        app.observe_quickshare(EndpointInfo { ble_addr: Some("test".into()), ..peer.clone() });
+        assert!(app.qs_endpoints.lock().unwrap().is_empty());
+        app.observe_quickshare(peer.clone());
+        let current = app.qs_endpoints.lock().unwrap()[&peer.id].key.clone();
+        assert_ne!(original, current);
+        assert!(app.file_route(&original, 1).is_err());
+        assert!(app.file_route(&current, 1).is_ok());
+    }
+
+    #[tokio::test]
     async fn queued_quickshare_job_can_cancel_and_releases_source() {
         assert_queued_quickshare_job_cancels(false).await;
     }
@@ -2975,7 +3104,7 @@ mod quickshare_send_tests {
             expires_at: now + 30, evidence: EvidenceLevel::Resolved, rssi_hint: None,
         }, capability());
         app.qs_endpoints.lock().unwrap().insert("peer".into(), QsEndpointState {
-            info, key: key.clone(), last_seen: Instant::now(),
+            info, key: key.clone(),
         });
         key
     }
@@ -3000,7 +3129,7 @@ mod quickshare_send_tests {
         let key = quickshare_peer(&app, listener.local_addr().unwrap().port());
         let staged = app.stage_file("active.bin", Some(3), axum::body::Body::from("abc")).await.unwrap();
         let source = staged["id"].as_str().unwrap().to_owned();
-        let response = app.quickshare_send("peer", vec![source.clone()]).await.unwrap();
+        let response = app.quickshare_send("peer", &key, vec![source.clone()]).await.unwrap();
         let id = Uuid::parse_str(response["id"].as_str().unwrap()).unwrap();
         let (_peer, _) = tokio::time::timeout(Duration::from_secs(4), listener.accept()).await.unwrap().unwrap();
         assert_eq!(app.transfer_status(id).unwrap()["state"], "sending");
@@ -3029,11 +3158,15 @@ mod quickshare_send_tests {
         let mut events = app.events.subscribe();
 
         assert_eq!(app.quickshare_status()["running"], false);
-        assert!(matches!(app.quickshare_send("peer", vec![source.clone()]).await, Err(BridgeError::NoRoute)));
+        assert!(matches!(app.quickshare_send("peer", &key, vec![source.clone()]).await, Err(BridgeError::NoRoute)));
         let mut run = QuickShareRun::new(&app.shutdown);
         run.ready = true;
         *app.qs_run.lock().unwrap() = Some(run);
-        let result = app.quickshare_send("peer", vec![source.clone()]).await.unwrap();
+        let mut previous = key.clone();
+        previous.epoch += 1;
+        assert!(matches!(app.quickshare_send("peer", &previous, vec![source.clone()]).await,
+            Err(BridgeError::NoRoute)));
+        let result = app.quickshare_send("peer", &key, vec![source.clone()]).await.unwrap();
         let id = Uuid::parse_str(result["id"].as_str().expect("accepted Quick Share job ID")).unwrap();
         assert_eq!(app.transfer_status(id).unwrap()["state"], "local_authorized");
         assert!(!app.sources.release(&source));

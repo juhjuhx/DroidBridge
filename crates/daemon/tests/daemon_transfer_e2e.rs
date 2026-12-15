@@ -152,7 +152,7 @@ async fn check_daemon_transfer(scope: Option<u32>) {
             .unwrap();
         let result = tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                if let Some(peer) = sender.registry.peers().into_iter().next() {
+                if let Some(peer) = sender.registry.peers().into_iter().find(|p| p.capability.is_ready()) {
                     return peer;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -366,6 +366,19 @@ async fn inbound_batch_and_sender_withdrawal() {
             })
             .await
             .expect("body reader acquired storage");
+            // A different TLS client on the same loopback address knows the ID.
+            let other = LocalIdentity::generate().unwrap();
+            let pem = format!("{}\n{}", other.certificate_pem, other.private_key_pem);
+            let stranger = reqwest::Client::builder()
+                .identity(reqwest::Identity::from_pem(pem.as_bytes()).unwrap())
+                .no_proxy()
+                .tls_certs_only([reqwest::Certificate::from_pem(identity.certificate_pem.as_bytes()).unwrap()])
+                .tls_danger_accept_invalid_hostnames(true)
+                .timeout(Duration::from_secs(2)).build().unwrap();
+            stranger.post(format!("{url}/cancel?sessionId={id}")).send().await.unwrap();
+            client.post(format!("{url}/cancel?sessionId=wrong")).send().await.unwrap();
+            assert_eq!(app.transfer_status(uuid::Uuid::parse_str(id).unwrap()).unwrap()["canCancel"], true);
+            assert!(app.storage.active_bytes() > 0);
             assert!(client
                 .post(format!("{url}/cancel?sessionId={id}"))
                 .send()
@@ -490,4 +503,138 @@ async fn inbound_batch_and_sender_withdrawal() {
             .any(|e| e.path().extension().is_some_and(|s| s == "part")));
     }
     remote.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_offer_per_batch_and_shutdown_drains_pending_consent() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let temp = tempfile::tempdir().unwrap();
+        let share = temp.path().join("share");
+        let spool = temp.path().join("received");
+        std::fs::create_dir_all(&share).unwrap();
+        std::fs::create_dir_all(&spool).unwrap();
+        std::fs::write(share.join("空.txt"), []).unwrap();
+        std::fs::write(share.join("原檔.bin"), b"abc").unwrap();
+        let mut config = app_config(&share, &temp.path().join("sender"));
+        config.idle_timeout = Duration::from_secs(4);
+        let app = App::new(config);
+        let (consent_tx, mut requests) = mpsc::channel(4);
+        let mut remote = LocalSendReceiver::start(LocalSendReceiverConfig {
+            bind_port: 0, alias: "receiver".into(), spool_root: spool.clone(),
+            registry: Arc::new(Registry::new()), consent_tx, epoch: 1,
+            identity: None, storage: None,
+        }).await.unwrap();
+        *app.sender.lock().unwrap() = Some(LocalSendSender::new(
+            LocalIdentity::generate().unwrap(), "sender".into(), remote.port(),
+        ));
+        let key = app.register_manual_peer(bridge_core::Protocol::LocalSend,
+            "127.0.0.1".into(), remote.port(), None).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/api/send/batch", listener.local_addr().unwrap());
+        let server = tokio::spawn(app.clone().serve_with_listener(listener));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for state in ["rejected", "completed", "failed", "cancelled"] {
+            let body = serde_json::json!({"endpoint":key,"items":[{"file":"空.txt"},{"file":"原檔.bin"}]});
+            let reply = client.post(&url).header("x-dropbridge-token","test-token")
+                .header("content-type","application/json").body(body.to_string())
+                .send().await.unwrap().error_for_status().unwrap().text().await.unwrap();
+            let view: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            let jobs = view["jobs"].as_array().unwrap();
+            assert_eq!(jobs.len(), 2);
+            let request = requests.recv().await.unwrap();
+            assert_eq!(request.files.len(), 2);
+            assert_eq!(request.total_bytes, 3);
+            if state == "rejected" {
+                // A second independent request must not displace the pending offer.
+                let other = app.prepare_send("原檔.bin", &key, None).unwrap();
+                let id = uuid::Uuid::parse_str(other["id"].as_str().unwrap()).unwrap();
+                while !app.sessions.snapshot(id).unwrap().status.is_terminal() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let busy = app.transfer_status(id).unwrap();
+                assert_eq!(busy["state"], "failed");
+                assert!(busy["detail"].as_str().unwrap().contains("409"), "{busy}");
+            }
+            if state == "completed" {
+                // A new offer must not use the withdrawn route. This existing
+                // TLS session, however, still owns both file grants.
+                app.registry.remove(&key);
+                assert!(app.prepare_send("空.txt", &key, None).is_err());
+            }
+            if state == "cancelled" {
+                app.stop_embedded().await;
+            } else if state != "failed" {
+                request.decision.send(state == "completed").unwrap();
+            }
+            for job in jobs {
+                let id = uuid::Uuid::parse_str(job["id"].as_str().unwrap()).unwrap();
+                loop {
+                    let status = app.transfer_status(id).unwrap();
+                    if !matches!(status["state"].as_str(), Some("sending" | "local_authorized")) {
+                        assert_eq!(status["state"], state, "{status}");
+                        if state == "failed" {
+                            assert!(status["detail"].as_str().unwrap().contains("idle timeout"), "{status}");
+                        }
+                        break;
+                    }
+                    assert_ne!(state, "cancelled", "shutdown returned with active job");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+            assert!(requests.try_recv().is_err());
+            if state == "completed" {
+                let renewed = app.register_manual_peer(bridge_core::Protocol::LocalSend,
+                    "127.0.0.1".into(), remote.port(), Some(key.service_instance.clone())).await.unwrap();
+                assert_eq!(key, renewed);
+            }
+            if state == "rejected" {
+                assert_eq!(spool.read_dir().unwrap().count(), 0);
+            } else {
+                assert_eq!(std::fs::read(spool.join("原檔.bin")).unwrap(), b"abc");
+                assert_eq!(spool.join("空.txt").metadata().unwrap().len(), 0);
+            }
+        }
+        server.await.unwrap().unwrap();
+        remote.stop().await;
+    }).await.expect("batch consent or shutdown stalled");
+}
+
+#[tokio::test]
+async fn same_length_mutation_after_offer_never_completes() {
+    tokio::time::timeout(Duration::from_secs(12), async {
+        let root = tempfile::tempdir().unwrap();
+        let share = root.path().join("share");
+        let spool = root.path().join("receiver");
+        std::fs::create_dir(&share).unwrap();
+        let path = share.join("原檔");
+        std::fs::write(&path, b"before").unwrap();
+        let app = App::new(app_config(&share, &root.path().join("sender")));
+        let (consent_tx, mut requests) = mpsc::channel(1);
+        let mut remote = LocalSendReceiver::start(LocalSendReceiverConfig {
+            bind_port: 0, alias: "receiver".into(), spool_root: spool.clone(),
+            registry: Arc::new(Registry::new()), consent_tx, epoch: 1,
+            identity: None, storage: Some(app.storage.clone()),
+        }).await.unwrap();
+        *app.sender.lock().unwrap() = Some(LocalSendSender::new(
+            LocalIdentity::generate().unwrap(), "sender".into(), 0,
+        ));
+        let key = app.register_manual_peer(bridge_core::Protocol::LocalSend,
+            "127.0.0.1".into(), remote.port(), None).await.unwrap();
+        let job = app.prepare_send("原檔", &key, None).unwrap();
+        let id = uuid::Uuid::parse_str(job["id"].as_str().unwrap()).unwrap();
+        let request = requests.recv().await.unwrap();
+        std::fs::write(&path, b"change").unwrap();
+        request.decision.send(true).unwrap();
+        while !app.sessions.snapshot(id).unwrap().status.is_terminal() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        app.stop_embedded().await;
+        remote.stop().await;
+        let result = app.transfer_status(id).unwrap();
+        assert_eq!(result["state"], "failed", "{result}");
+        assert!(result["detail"].as_str().unwrap().contains("source changed"), "{result}");
+        assert_eq!(app.storage.active_bytes(), 0);
+        assert_eq!(spool.read_dir().unwrap().count(), 0);
+        assert_eq!(std::fs::read(path).unwrap(), b"change");
+    }).await.expect("source mutation cleanup stalled");
 }

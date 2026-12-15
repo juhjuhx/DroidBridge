@@ -95,6 +95,19 @@ impl Candidate {
     }
 }
 
+/// Filter before ranking so an unsuitable native receiver cannot mask a valid route.
+pub fn select_file_route(
+    mut candidates: Vec<Candidate>,
+    policy: &RoutePolicy,
+    bytes: u64,
+) -> Option<Route> {
+    candidates.retain(|c| {
+        c.capability.content_kinds.contains(&crate::types::ContentKind::File)
+            && c.capability.limits.max_bytes.is_none_or(|limit| bytes <= limit)
+    });
+    select_route(candidates, policy)
+}
+
 pub fn select_route(candidates: Vec<Candidate>, policy: &RoutePolicy) -> Option<Route> {
     candidates
         .into_iter()
@@ -145,6 +158,19 @@ mod tests {
             last_success_same_environment: false,
             same_network: true,
         }
+    }
+
+    #[test]
+    fn file_limits_apply_before_route_ranking() {
+        let mut native = candidate(Protocol::QuickShare, PeerState::ReadyToOffer, true);
+        native.capability.limits.max_bytes = Some(0);
+        let local = candidate(Protocol::LocalSend, PeerState::ReadyToOffer, false);
+        let policy = RoutePolicy::default();
+        let choices = vec![native.clone(), local.clone()];
+        assert_eq!(select_file_route(choices.clone(), &policy, 0).unwrap().endpoint, native.endpoint);
+        assert_eq!(select_file_route(choices, &policy, 1).unwrap().endpoint, local.endpoint);
+        native.capability.content_kinds = vec![ContentKind::Text];
+        assert!(select_file_route(vec![native], &policy, 0).is_none());
     }
 
     #[test]
