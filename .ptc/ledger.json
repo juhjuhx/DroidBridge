@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 4,
+  "generation": 5,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -43,7 +43,7 @@
       "dispatch_operation": null,
       "worker": null,
       "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735495294",
-      "blocker": "R11 reviewed workflow delta is present on target branch at exact candidate SHA. Aggregate BLOCKED: T010 external storage, T012 physical interoperability, T016 full same-SHA QA and independent artifact verification outstanding; T018 HELD. Writer lease matched reported terminal receipt; local process quiescence/release cannot be independently observed. No new writer admission.",
+      "blocker": "T016 full QA blocked by emulator Gradle Maven Central HTTP 429 (49546006312 job 152547352186), 6/7 hosted jobs PASS; T010 external storage and T012 physical I009/I033 blocked per receipts, independent artifact bytes pending; T018 HELD. No new writer admission; explicit post-integration release/liveness not independently verified.",
       "issue": 1,
       "head_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
       "result_evidence": "https://github.com/juhjuhx/DroidBridge/actions/runs/49515435815",
@@ -71,7 +71,7 @@
         "artifact_inventory": {
           "observed_on": "2026-12-15",
           "classification": "GITHUB_METADATA_ONLY_MIXED_SHA",
-          "total_bytes": 120233710,
+          "total_bytes": 223509833,
           "earliest_expiry": "2026-12-29T04:20:01Z",
           "artifacts": [
             {
@@ -150,6 +150,72 @@
               "expires_at": "2026-12-29T04:35:29Z",
               "expired": false,
               "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49461673466/artifacts/16843593422"
+            },
+            {
+              "run_id": 49546006312,
+              "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "artifact_id": 16882634015,
+              "name": "DroidBridge-Android-ARM64-8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "size_bytes": 8096825,
+              "sha256": "bd887a92b2c71bb93707fe8984fde32b4481dbd66e539eea1a8065bbb5205f13",
+              "expires_at": "2026-12-29T13:15:04Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312/artifacts/16882634015"
+            },
+            {
+              "run_id": 49546006312,
+              "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "artifact_id": 16882498323,
+              "name": "DroidBridge-Windows-x64-8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "size_bytes": 6354166,
+              "sha256": "4eb78d3528f489705df4356ce982055770922e3bda6ecad9715eab432df33533",
+              "expires_at": "2026-12-29T13:10:16Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312/artifacts/16882498323"
+            },
+            {
+              "run_id": 49546006312,
+              "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "artifact_id": 16881848381,
+              "name": "DroidBridge-Linux-x64-8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "size_bytes": 9117968,
+              "sha256": "68512ff0974245a1a8483ca516bafdf6ae3053c7cec86ff84de75b6db119cd3b",
+              "expires_at": "2026-12-29T13:05:09Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312/artifacts/16881848381"
+            },
+            {
+              "run_id": 49546006312,
+              "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "artifact_id": 16881504334,
+              "name": "DroidBridge-macOS-Universal-8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "size_bytes": 13500312,
+              "sha256": "2319a0c2f7008bb4c67bf8ac6ad3061663353e03491e587722e96d9a013ca942",
+              "expires_at": "2026-12-29T13:08:27Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312/artifacts/16881504334"
+            },
+            {
+              "run_id": 49546006312,
+              "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "artifact_id": 16881483968,
+              "name": "DroidBridge-Linux-arm64-8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "size_bytes": 9132606,
+              "sha256": "5669c1a7d3d107bf63978c786fe151a63f23084e128464ef99b998fbc8ac60b4",
+              "expires_at": "2026-12-29T13:06:16Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312/artifacts/16881483968"
+            },
+            {
+              "run_id": 49546010391,
+              "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "artifact_id": 16883970340,
+              "name": "DroidBridge-iOS-8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "size_bytes": 57074246,
+              "sha256": "9c20ad394e893082a54d3deaf92e6db0896bf37aca28e236103be0df780195c2",
+              "expires_at": "2026-12-29T13:14:46Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546010391/artifacts/16883970340"
             }
           ],
           "bytes_verified": false,
@@ -161,12 +227,32 @@
         "worker_lease_confirmation_scope": "Receipt matches ledger; local process liveness and explicit post-integration release not independently verified.",
         "same_sha_runs": [
           {
+            "id": 49546010391,
+            "name": "iOS build and Simulator smoke",
+            "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+            "branch": "native-android/device-discovery",
+            "status": "completed",
+            "conclusion": "success",
+            "event": "workflow_dispatch",
+            "attempt": 1
+          },
+          {
+            "id": 49546006312,
+            "name": "Hosted platform QA",
+            "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+            "branch": "native-android/device-discovery",
+            "status": "completed",
+            "conclusion": "failure",
+            "event": "workflow_dispatch",
+            "attempt": 1
+          },
+          {
             "id": 49543991077,
             "name": "Native discovery regression",
             "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
             "branch": "native-android/device-discovery",
-            "status": "in_progress",
-            "conclusion": null,
+            "status": "completed",
+            "conclusion": "success",
             "event": "pull_request",
             "attempt": 1
           },
@@ -181,14 +267,14 @@
             "attempt": 1
           }
         ],
-        "T016": "PENDING_SAME_SHA_ALL_PLATFORM_AND_IOS",
+        "T016": "BLOCKED_INFRA_429_EMULATOR_HOSTED_6_OF_7",
         "physical_matrix": {
           "total": 75,
           "pass": 0,
           "partial": 2,
           "not_run": 73
         },
-        "next_action": "Existing authorized writer only: reconcile exact-SHA runs; do not rerun R11 Android candidate or discovery. If no all-platform or iOS run exists, dispatch each missing existing standard-hosted workflow once on exact target ref, verify run IDs/head SHA; no old-run retries, paid resources, signing changes, or product edits. Record sanitized terminal evidence on Issue #1. T010/T012 independent gates."
+        "next_action": "Controller independent reconciliation https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7736334200. Existing authorized writer only: confirm lease and actual ownership; check live refs and runs for drift/duplicate. ARM64 same-branch cache SAVE succeeded after emulator cache MISS/429. One new scoped android-emulator verification permitted only within existing authorization and no equivalent run; no old-run retry, no source change, no competing writer. If repeat 429/other failure, stop and return logs. T010/T012 independent, T018 held. Artifact bytes not independently verified."
       }
     }
   ]
