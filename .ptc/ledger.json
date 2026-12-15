@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 2,
+  "generation": 3,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -67,7 +67,94 @@
         "cache_save": "SUCCESS",
         "artifact_bytes_independently_downloaded": false,
         "worker_lease_confirmed": false,
-        "product_integrated": false
+        "product_integrated": false,
+        "artifact_inventory": {
+          "observed_on": "2026-12-15",
+          "classification": "GITHUB_METADATA_ONLY_MIXED_SHA",
+          "total_bytes": 120233710,
+          "earliest_expiry": "2026-12-29T04:20:01Z",
+          "artifacts": [
+            {
+              "run_id": 49515435815,
+              "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "artifact_id": 16867141436,
+              "name": "DroidBridge-Android-ARM64-8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+              "size_bytes": 8096822,
+              "sha256": "d5907dbc4fd93f98cd069e0d176e4fdc567a9cf0178f5c68ab4d8637391dd3b1",
+              "expires_at": "2026-12-29T10:14:26Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49515435815/artifacts/16867141436"
+            },
+            {
+              "run_id": 49461662673,
+              "source_sha": "015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "artifact_id": 16863030343,
+              "name": "DroidBridge-Android-Emulator-015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "size_bytes": 16955333,
+              "sha256": "ba6404ab781fdff2ffbf3c4ad492648ec61b47866886a50b1e9095c7da5172b5",
+              "expires_at": "2026-12-29T09:20:10Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49461662673/artifacts/16863030343"
+            },
+            {
+              "run_id": 49461662673,
+              "source_sha": "015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "artifact_id": 16862282044,
+              "name": "DroidBridge-macOS-Universal-015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "size_bytes": 13500301,
+              "sha256": "fb562bbe88ed5fd92301a1613b95365c760d6ac442ac5f09dc0746f310b8ebb1",
+              "expires_at": "2026-12-29T09:24:31Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49461662673/artifacts/16862282044"
+            },
+            {
+              "run_id": 49461662673,
+              "source_sha": "015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "artifact_id": 16843162462,
+              "name": "DroidBridge-Windows-x64-015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "size_bytes": 6354178,
+              "sha256": "6ecdf11f0cc96dc1bcdae79e2abb1129bae42c500b2b1b34325f278fc367c917",
+              "expires_at": "2026-12-29T04:27:36Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49461662673/artifacts/16843162462"
+            },
+            {
+              "run_id": 49461662673,
+              "source_sha": "015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "artifact_id": 16841794289,
+              "name": "DroidBridge-Linux-x64-015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "size_bytes": 9117945,
+              "sha256": "27bad96b43ce8d66093fea792fdb3dfc5d639c8caa5fc01c89363216f20c3500",
+              "expires_at": "2026-12-29T04:20:01Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49461662673/artifacts/16841794289"
+            },
+            {
+              "run_id": 49461662673,
+              "source_sha": "015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "artifact_id": 16841714592,
+              "name": "DroidBridge-Linux-arm64-015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "size_bytes": 9132164,
+              "sha256": "2076268ccb6c429a2d123389124ae50fc7120f8500e4af04812821d4c2e5a11e",
+              "expires_at": "2026-12-29T04:20:54Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49461662673/artifacts/16841714592"
+            },
+            {
+              "run_id": 49461673466,
+              "source_sha": "015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "artifact_id": 16843593422,
+              "name": "DroidBridge-iOS-015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+              "size_bytes": 57076967,
+              "sha256": "29ace217d84648a636e85df8f90788f8ea1fdfe4d277ddb30fbbc4cd80c7b733",
+              "expires_at": "2026-12-29T04:35:29Z",
+              "expired": false,
+              "url": "https://github.com/juhjuhx/DroidBridge/actions/runs/49461673466/artifacts/16843593422"
+            }
+          ],
+          "bytes_verified": false,
+          "policy": "Retain durable metadata in GitHub; before expiration preserve unique evidence only in approved storage, otherwise reproduce exact SHA on demand. No bulk download to internal SSD; no release or retention setting changes. No cross-SHA same-source PASS."
+        }
       }
     }
   ]
