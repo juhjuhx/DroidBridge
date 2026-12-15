@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 1,
+  "generation": 2,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -14,7 +14,7 @@
       "base_sha": "015c9bacdb842448e481507d0ae7bb1996e7e5ff",
       "priority": "P0",
       "kind": "BUILD",
-      "state": "PUBLICATION_UNKNOWN",
+      "state": "BLOCKED",
       "attempt": 0,
       "depends_on": [],
       "read_paths": [
@@ -39,11 +39,36 @@
       "branch": "ptc/task/db49-cloud/r11",
       "lease": "5880d3e36edae63151c66ea460039efc160e1ca038d78060e7d10eb056434af2",
       "publication_operation": "ecd6cab3442f27bcff466b584e3e99975de914470321f89a219f7a5d8a7b315a",
-      "publication_evidence": "Existing issue #1 reused as canonical transport; intent persisted before comment. Packet content readback SHA256 13/13 matches. Manual pickup only; worker admission not confirmed.",
+      "publication_evidence": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7730436723",
       "dispatch_operation": null,
       "worker": null,
-      "worker_receipt": null,
-      "blocker": "No actual worker session verified; require single-writer admission before editing. Local storage and physical device gates remain blocked."
+      "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7731206335",
+      "blocker": "Aggregate R11 gate blocked by T010/T012; T019 receipt readback and T020 exact scoped hosted build independently verified. Worker admission/lease and quiescence unverified; no new writer or integration until confirmed. T018 not executed. Product target remains base.",
+      "issue": 1,
+      "head_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+      "result_evidence": "https://github.com/juhjuhx/DroidBridge/actions/runs/49515435815",
+      "observed_attempts": 1,
+      "scoped_observation": {
+        "T019": "VERIFIED_RECEIPT_READBACK",
+        "T020": "SCOPED_SOURCE_AND_HOSTED_QA_PASS",
+        "T010": "BLOCKED_REPORTED",
+        "T012": "BLOCKED_REPORTED",
+        "T018": "HELD",
+        "changed_paths": [
+          ".github/workflows/qa-platforms.yml"
+        ],
+        "candidate_blob": "707c2ef7ad7e31a791342a57007c2634cb9aa7e1",
+        "ci_run": 49515435815,
+        "ci_job": 152440770517,
+        "artifact_id": 16867141436,
+        "artifact_sha256": "d5907dbc4fd93f98cd069e0d176e4fdc567a9cf0178f5c68ab4d8637391dd3b1",
+        "apk_sha256_runner_reported": "2b6d34712975bc9207f260a6ab9ce045634080d70fba7b03b047191f32b75c8b",
+        "cache_restore": "MISS",
+        "cache_save": "SUCCESS",
+        "artifact_bytes_independently_downloaded": false,
+        "worker_lease_confirmed": false,
+        "product_integrated": false
+      }
     }
   ]
 }
