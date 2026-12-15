@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 9,
+  "generation": 10,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -624,21 +624,21 @@
       "publication_operation": "9c375151f66bbf8d86b73d9c74ccec89742f29eaa51e33cf816707a8bafa978c",
       "publication_evidence": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7739922966",
       "dispatch_operation": null,
-      "worker": null,
-      "worker_receipt": null,
-      "blocker": "Write admission pending actual Astra claim and controller acknowledgement; original physical/storage/source/signing/final gates remain.",
+      "worker": "astra-codex:01a222a8-fae5-7fe2-b109-9f1bb83781f8",
+      "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7740406559",
+      "blocker": "Writer admitted after explicit claim; R13-02 ready for actual manual pickup; original physical/storage/signature/final gates remain.",
       "issue": 1,
       "head_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
       "result_evidence": null,
       "observed_attempts": 0,
       "scoped_observation": {
-        "admission": "READY_FOR_AGENT_PICKUP_PENDING_CLAIM",
+        "admission": "WRITER_ADMITTED_R13_02",
         "reserved_for": "Astra (owner-selected, actual model/runtime unverified)",
         "previous_writer_release": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7739545149",
         "previous_lease_retired": "5880d3e36edae63151c66ea460039efc160e1ca038d78060e7d10eb056434af2",
         "packet_hashes_verified": "14/14 files + manifest, readback; structural checks; Python packet checker runtime not executed",
         "branch_created": false,
-        "dispatch": "NOT_DISPATCHED",
+        "dispatch": "MANUAL_PICKUP_ACKNOWLEDGED_NO_API_DISPATCH",
         "inherited_baseline_evidence": {
           "control_commit": "fac421cd047c98ff7ca30435539f6804e5ab8d8a",
           "T016": "HOSTED_QA_PASS_7_OF_7_ACCUMULATED_EXACT_SHA",
@@ -656,7 +656,34 @@
         },
         "publication": "Owner requested final GitHub Release; conditional original gates, integration authority and real capability; no immediate publish",
         "docs_checkpoint": "Controller authored draft in packet; finalize README before build (included in source digest), serialize writer; actual About edit after final candidate",
-        "next_action": "Actual Astra claim with reserved lease and SHA; controller ACK before writes. https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7739922966"
+        "next_action": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7740680189: actual Astra session only, read Generation 10 and ACK then create isolated candidate branch and execute R13-02. No main/PR integration/release.",
+        "claim": {
+          "receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7740406559",
+          "review": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7740494136",
+          "controller_ack": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7740680189",
+          "session": "01a222a8-fae5-7fe2-b109-9f1bb83781f8",
+          "model": "UNKNOWN",
+          "provider": "OpenAI Codex (worker-reported)",
+          "base_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+          "lease": "7176ecd81f8f1727a4a076aad46a83d79f0560a6ce373a01fdfbaf63fcefb0ac",
+          "local_clean": "WORKER_REPORTED",
+          "packet_checker": "WORKER_REPORTED_PASS_6_TASKS",
+          "branch_created": false
+        },
+        "R13_01": "STATIC_SAMPLING_ACCEPTED_FOR_SCOPED_REPAIR; FULL_INDEPENDENT_REVIEW_PENDING",
+        "source_recompute": {
+          "state": "BUILDER_RECOMPUTE_REPORTED_MATCH",
+          "inputs": 1191,
+          "digest": "f22bff914ff7d10be138d4698d7ff93cccbe9f3e10bb3f065aa7765c39409f32",
+          "independent_controller_recompute": "NOT_EXECUTED",
+          "coverage": "toolchain/workflows separately bound to exact Git SHA"
+        },
+        "findings": {
+          "P0": "JNI conversion errors and empty-pointer semantics; static confirmed",
+          "P1_quota": "native reservation retained ceiling; static confirmed",
+          "P1_shutdown": "premature UI completion; static confirmed; mobile timeout needs reproduction",
+          "airdrop": "ingress capability gap; physical not verified"
+        }
       }
     }
   ]
