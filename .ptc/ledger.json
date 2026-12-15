@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 7,
+  "generation": 8,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -43,7 +43,7 @@
       "dispatch_operation": null,
       "worker": null,
       "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735495294",
-      "blocker": "Aggregate BLOCKED: F-R12-02 local cleanup scope deviation requires read-only impact check; verified APFS migration, T012 real physical matrix, independent artifact bytes/signatures and T018 acceptance outstanding. T016 exact-SHA hosted 7/7 pass preserved. Existing writer retains ownership; no new writer.",
+      "blocker": "Aggregate BLOCKED: T010 verified migration; T012 physical matrix; independent source digest/cryptographic signatures and T018 original acceptance. F-R12-02 read-only follow-up reported, scope deviation preserved; scoped artifact bytes PASS 7/7. Existing writer retains lease, explicit release ACK before new writer.",
       "issue": 1,
       "head_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
       "result_evidence": "https://github.com/juhjuhx/DroidBridge/actions/runs/49515435815",
@@ -51,7 +51,7 @@
       "scoped_observation": {
         "T019": "VERIFIED_RECEIPT_READBACK",
         "T020": "SCOPED_SOURCE_AND_HOSTED_QA_PASS",
-        "T010": "PARTIAL_REPORTED_SCOPE_DEVIATION_F-R12-02; MIGRATION_BLOCKED_APFS_NOT_OBSERVED",
+        "T010": "PARTIAL_REPORTED_SCOPE_DEVIATION_F-R12-02; READ_ONLY_FOLLOWUP_REPORTED; MIGRATION_BLOCKED_APFS_NOT_OBSERVED",
         "T012": "BLOCKED_REPORTED",
         "T018": "HELD",
         "changed_paths": [
@@ -65,7 +65,7 @@
         "apk_sha256_runner_reported": "2b6d34712975bc9207f260a6ab9ce045634080d70fba7b03b047191f32b75c8b",
         "cache_restore": "MISS",
         "cache_save": "SUCCESS",
-        "artifact_bytes_independently_downloaded": false,
+        "artifact_bytes_independently_downloaded": true,
         "worker_lease_confirmed": true,
         "product_integrated": true,
         "artifact_inventory": {
@@ -235,7 +235,7 @@
         "development_target_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
         "integration_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735519100",
         "terminal_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735495294",
-        "worker_lease_confirmation_scope": "Receipt 7737435094 explicitly retains existing writer ownership; local process liveness/release not independently observed. No second writer admission.",
+        "worker_lease_confirmation_scope": "Receipt 7739166139 explicitly retains ownership, worker reports clean tree/no outstanding process or unpushed changes; no independent process observation; explicit release ACK required before new admission.",
         "same_sha_runs": [
           {
             "id": 49550650448,
@@ -295,7 +295,7 @@
           "partial": 2,
           "not_run": 73
         },
-        "next_action": "Existing writer only: https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7738683215; immutable continuation .ptc/continuations/DROIDBRIDGE-V45-PR3/r11/T010-reconcile-and-Astra-review.md. Stop further cleanup; bounded read-only capacity/tool impact check; execute prebuilt artifact audit only in approved cloud/external scratch; if blocked, terminal checkpoint and explicit lease release decision. Astra can do read-only audit, no new writer until release/reconcile. T010 migration, T012 physical and T018 remain blocked/held.",
+        "next_action": "Existing writer only: https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7739400278; .ptc/continuations/DROIDBRIDGE-V45-PR3/r11/Astra-handoff-g8.md. Stop local work loops, explicit WRITER_RELEASED acknowledgement if actually quiescent; Astra read-only review ready, write admission pending. Artifact scoped bytes 7/7, independent source digest and crypto verification pending, T010 migration and T012 physical blocked, T018 held.",
         "T010_receipt": {
           "url": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7737435094",
           "review": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7738683215",
@@ -309,14 +309,41 @@
           "legacy_dirty_tree_retained": "REPORTED"
         },
         "artifact_audit_prebuild": {
-          "state": "READY_FOR_AGENT_PICKUP_NOT_DISPATCHED",
+          "state": "EXECUTED_SCOPED_7_OF_7_BYTES_PASS; SOURCE_RECOMPUTATION_AND_CRYPTO_SIGNATURES_PENDING",
           "pins": ".ptc/continuations/DROIDBRIDGE-V45-PR3/r11/artifact-audit/artifact-pins.json",
           "script": ".ptc/continuations/DROIDBRIDGE-V45-PR3/r11/artifact-audit/verify_artifacts.py",
           "script_blob": "63c7d05165e450eda7b3799cfd1e016dff187e54",
           "script_sha256": "785275fda839d2838b22b79d780eddf213581598d6b52a5cd2bb2081e0c6e233",
           "synthetic_fixtures": "1 positive + 4 negative; no real artifact bytes, no full CLI/tar fixture",
           "artifact_count": 7,
-          "total_pinned_bytes": 120196898
+          "total_pinned_bytes": 120196898,
+          "verifier_v2": ".ptc/continuations/DROIDBRIDGE-V45-PR3/r11/artifact-audit/verify_artifacts_v2.py",
+          "verifier_v2_blob": "a5d4d90ae35c3e9c4a537df5b7ce082586e7fcdd",
+          "receipt": ".ptc/continuations/DROIDBRIDGE-V45-PR3/r11/artifact-audit/artifact-byte-receipt-v2.json",
+          "receipt_blob": "a0f62a605196fd1f8fd61fcd7fecb979ffaabd2b",
+          "outer_zip_verified": 7,
+          "declared_payloads_verified": 21,
+          "nested_archives_checked": 10,
+          "regression_fixtures": 8,
+          "source_consensus": "f22bff914ff7d10be138d4698d7ff93cccbe9f3e10bb3f065aa7765c39409f32",
+          "independent_source_recompute": "NOT_EXECUTED_DNS_BLOCKED",
+          "independent_signatures": "NOT_EXECUTED_TOOLS_ABSENT",
+          "initial_attempt": "6/7 Windows CRLF false negative; V2 corrected"
+        },
+        "T010_followup": {
+          "receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7739166139",
+          "reported_data_volume_available_kib": 29601424,
+          "available_gib": 28.230117797851562,
+          "numeric_internal_thresholds_met": [
+            12,
+            18,
+            25
+          ],
+          "reclaimed_bytes": null,
+          "other_agent_impact": "UNKNOWN",
+          "tool_version_checks": "WORKER_REPORTED_PASS",
+          "cleanup": "STOPPED_REPORTED",
+          "external_apfs": "BLOCKED"
         }
       }
     }
