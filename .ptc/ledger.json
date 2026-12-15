@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 6,
+  "generation": 7,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -43,7 +43,7 @@
       "dispatch_operation": null,
       "worker": null,
       "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735495294",
-      "blocker": "T016 hosted same-SHA 7/7 passed across runs. Aggregate BLOCKED: T010 verified external migration, T012 physical I009/I033 and wider physical matrix, independent artifact bytes/provenance and original T018 final regression/other acceptance obligations outstanding. Existing writer explicitly retains ownership per receipt; no second writer. No main merge/release.",
+      "blocker": "Aggregate BLOCKED: F-R12-02 local cleanup scope deviation requires read-only impact check; verified APFS migration, T012 real physical matrix, independent artifact bytes/signatures and T018 acceptance outstanding. T016 exact-SHA hosted 7/7 pass preserved. Existing writer retains ownership; no new writer.",
       "issue": 1,
       "head_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
       "result_evidence": "https://github.com/juhjuhx/DroidBridge/actions/runs/49515435815",
@@ -51,7 +51,7 @@
       "scoped_observation": {
         "T019": "VERIFIED_RECEIPT_READBACK",
         "T020": "SCOPED_SOURCE_AND_HOSTED_QA_PASS",
-        "T010": "BLOCKED_MIGRATION_APFS_NOT_OBSERVED; BOUNDED_LOCAL_INVENTORY_AND_CONFIRMED_DISPOSABLE_CLEANUP_READY",
+        "T010": "PARTIAL_REPORTED_SCOPE_DEVIATION_F-R12-02; MIGRATION_BLOCKED_APFS_NOT_OBSERVED",
         "T012": "BLOCKED_REPORTED",
         "T018": "HELD",
         "changed_paths": [
@@ -235,7 +235,7 @@
         "development_target_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
         "integration_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735519100",
         "terminal_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735495294",
-        "worker_lease_confirmation_scope": "Latest receipt 7736902361 explicitly retains ownership and matches lease; local process liveness not independently observable. No new writer admission.",
+        "worker_lease_confirmation_scope": "Receipt 7737435094 explicitly retains existing writer ownership; local process liveness/release not independently observed. No second writer admission.",
         "same_sha_runs": [
           {
             "id": 49550650448,
@@ -295,7 +295,29 @@
           "partial": 2,
           "not_run": 73
         },
-        "next_action": "Existing writer only: https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7737157328; immutable continuation .ptc/continuations/DROIDBRIDGE-V45-PR3/r11/T010-T012-after-T016.md on controller generation 6. T016 hosted 7/7 exact SHA independently reconciled; no repeat CI. Execute bounded T010 inventory and safe confirmed disposable cleanup now, actual APFS migration only after original gate; T012 independently when authorized devices and verified packages available; artifact bytes/provenance pending; T018 held. No new writer, packet revision, or product changes."
+        "next_action": "Existing writer only: https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7738683215; immutable continuation .ptc/continuations/DROIDBRIDGE-V45-PR3/r11/T010-reconcile-and-Astra-review.md. Stop further cleanup; bounded read-only capacity/tool impact check; execute prebuilt artifact audit only in approved cloud/external scratch; if blocked, terminal checkpoint and explicit lease release decision. Astra can do read-only audit, no new writer until release/reconcile. T010 migration, T012 physical and T018 remain blocked/held.",
+        "T010_receipt": {
+          "url": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7737435094",
+          "review": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7738683215",
+          "classification": "WORKER_REPORTED_NOT_INDEPENDENT_LOCAL_MEASUREMENT",
+          "reported_free_gib_display_before": 13,
+          "reported_free_gib_display_after": 14,
+          "reported_removed_directory_gib_estimate": 2.11,
+          "reclaimed_bytes": null,
+          "scope_deviation": "F-R12-02 user-level caches outside previous project-only allowlist",
+          "apfs_mounted": false,
+          "legacy_dirty_tree_retained": "REPORTED"
+        },
+        "artifact_audit_prebuild": {
+          "state": "READY_FOR_AGENT_PICKUP_NOT_DISPATCHED",
+          "pins": ".ptc/continuations/DROIDBRIDGE-V45-PR3/r11/artifact-audit/artifact-pins.json",
+          "script": ".ptc/continuations/DROIDBRIDGE-V45-PR3/r11/artifact-audit/verify_artifacts.py",
+          "script_blob": "63c7d05165e450eda7b3799cfd1e016dff187e54",
+          "script_sha256": "785275fda839d2838b22b79d780eddf213581598d6b52a5cd2bb2081e0c6e233",
+          "synthetic_fixtures": "1 positive + 4 negative; no real artifact bytes, no full CLI/tar fixture",
+          "artifact_count": 7,
+          "total_pinned_bytes": 120196898
+        }
       }
     }
   ]

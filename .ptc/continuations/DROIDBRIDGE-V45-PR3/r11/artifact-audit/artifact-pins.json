@@ -1,0 +1,106 @@
+{
+  "schema": "droidbridge-artifact-audit/1",
+  "repo": "juhjuhx/DroidBridge",
+  "commit": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+  "scope": "exact target branch seven platform artifacts only; no candidate-branch duplicate",
+  "artifacts": [
+    {
+      "artifact_id": 16882634015,
+      "target": "arm64-v8a",
+      "signing": "ephemeral CI debug certificate",
+      "required_files": [
+        "DropBridge-arm64-debug.apk",
+        "ANDROID_VERSION.txt"
+      ],
+      "run": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312",
+      "size_bytes": 8096825,
+      "sha256": "bd887a92b2c71bb93707fe8984fde32b4481dbd66e539eea1a8065bbb5205f13",
+      "expires_at": "2026-12-29T13:15:04Z"
+    },
+    {
+      "artifact_id": 16884258312,
+      "target": "android-x86_64-api35",
+      "signing": "ephemeral CI debug certificate",
+      "required_files": [
+        "DropBridge-x64-debug.apk",
+        "DropBridge-x64-upgrade-baseline.apk",
+        "ANDROID_SIMULATOR.png",
+        "ANDROID_SHARE.png"
+      ],
+      "run": "https://github.com/juhjuhx/DroidBridge/actions/runs/49550650448",
+      "size_bytes": 16920775,
+      "sha256": "cec8bdcd127cd68fa04656a8cad628d1df0dcb73aba6902109a554e7c3bb2a8e",
+      "expires_at": "2026-12-29T13:33:16Z"
+    },
+    {
+      "artifact_id": 16881504334,
+      "target": "macos-universal",
+      "signing": "ad-hoc",
+      "required_files": [
+        "DropBridge-macOS-Universal.zip"
+      ],
+      "run": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312",
+      "size_bytes": 13500312,
+      "sha256": "2319a0c2f7008bb4c67bf8ac6ad3061663353e03491e587722e96d9a013ca942",
+      "expires_at": "2026-12-29T13:08:27Z"
+    },
+    {
+      "artifact_id": 16882498323,
+      "target": "x86_64-pc-windows-msvc",
+      "signing": "unsigned",
+      "required_files": [
+        "DropBridge.exe"
+      ],
+      "run": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312",
+      "size_bytes": 6354166,
+      "sha256": "4eb78d3528f489705df4356ce982055770922e3bda6ecad9715eab432df33533",
+      "expires_at": "2026-12-29T13:10:16Z"
+    },
+    {
+      "artifact_id": 16881848381,
+      "target": "x86_64-unknown-linux-gnu",
+      "signing": "unsigned",
+      "required_files": [
+        "DropBridge-linux-x64.tar.gz"
+      ],
+      "run": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312",
+      "size_bytes": 9117968,
+      "sha256": "68512ff0974245a1a8483ca516bafdf6ae3053c7cec86ff84de75b6db119cd3b",
+      "expires_at": "2026-12-29T13:05:09Z"
+    },
+    {
+      "artifact_id": 16881483968,
+      "target": "aarch64-unknown-linux-gnu",
+      "signing": "unsigned",
+      "required_files": [
+        "DropBridge-linux-arm64.tar.gz"
+      ],
+      "run": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546006312",
+      "size_bytes": 9132606,
+      "sha256": "5669c1a7d3d107bf63978c786fe151a63f23084e128464ef99b998fbc8ac60b4",
+      "expires_at": "2026-12-29T13:06:16Z"
+    },
+    {
+      "artifact_id": 16883970340,
+      "target": "iOS-device-and-arm64-simulator",
+      "signing": "Unsigned device app and IPA packaging; no installable iPhoneOS signature. Simulator launched.",
+      "required_files": [
+        "DropBridge.xcframework.zip",
+        "DropBridge-iphoneos-unsigned.app.zip",
+        "DropBridge-iphonesimulator-unsigned.app.zip",
+        "DropBridge-iphoneos-unsigned.ipa",
+        "SIMULATOR.png",
+        "SIMULATOR.json",
+        "SIMULATOR_LANDSCAPE.png",
+        "SIMULATOR_LANDSCAPE.json",
+        "IOS_BASELINE.png",
+        "IOS_BASELINE.json",
+        "IOS_MINIMUM.txt"
+      ],
+      "run": "https://github.com/juhjuhx/DroidBridge/actions/runs/49546010391",
+      "size_bytes": 57074246,
+      "sha256": "9c20ad394e893082a54d3deaf92e6db0896bf37aca28e236103be0df780195c2",
+      "expires_at": "2026-12-29T13:14:46Z"
+    }
+  ]
+}
