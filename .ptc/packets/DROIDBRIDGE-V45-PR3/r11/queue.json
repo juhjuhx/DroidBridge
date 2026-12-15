@@ -1,0 +1,184 @@
+[
+  {
+    "id": "T019",
+    "priority": "P0",
+    "depends_on": [],
+    "objective": "Cloud receipt readback",
+    "instruction": "tasks/T019.md",
+    "write_allowlist": [],
+    "inputs": [
+      "evidence/r10-reconciled.json"
+    ],
+    "checks": [
+      {
+        "id": "issue_read",
+        "argv": [
+          "gh",
+          "issue",
+          "view",
+          "1",
+          "--repo",
+          "juhjuhx/DroidBridge",
+          "--json",
+          "number,comments"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Actual issue #1 read; assigned issue receipt link and exact identity separately verified",
+        "phase": "post",
+        "timeout_sec": 60
+      }
+    ]
+  },
+  {
+    "id": "T020",
+    "priority": "P0",
+    "depends_on": [],
+    "objective": "Repair Android CI cache and job selection",
+    "instruction": "tasks/T020.md",
+    "write_allowlist": [
+      ".github/workflows/qa-platforms.yml"
+    ],
+    "inputs": [
+      "payload/qa-platforms.yml",
+      "checks/verify_candidate.py",
+      "evidence/r10-reconciled.json"
+    ],
+    "checks": [
+      {
+        "id": "base",
+        "argv": [
+          "python3",
+          "-B",
+          "$PTC_PACKET_ROOT/checks/verify_candidate.py",
+          "base"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "BASE_CLEAN_EXACT",
+        "phase": "pre",
+        "timeout_sec": 60
+      },
+      {
+        "id": "candidate",
+        "argv": [
+          "python3",
+          "-B",
+          "$PTC_PACKET_ROOT/checks/verify_candidate.py",
+          "candidate"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "CI_CANDIDATE_EXACT",
+        "phase": "post",
+        "timeout_sec": 60
+      },
+      {
+        "id": "workflow",
+        "argv": [
+          "gh",
+          "workflow",
+          "view",
+          "qa-platforms.yml",
+          "--repo",
+          "juhjuhx/DroidBridge",
+          "--ref",
+          "ptc/task/db49-cloud/r11",
+          "--yaml"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Actual candidate workflow readback and scoped job dispatch/terminal result evidenced in issue",
+        "phase": "post",
+        "timeout_sec": 60
+      }
+    ]
+  },
+  {
+    "id": "T010",
+    "priority": "P0",
+    "depends_on": [],
+    "objective": "Verified safe external migration",
+    "instruction": "tasks/T010.md",
+    "write_allowlist": [],
+    "inputs": [
+      "evidence/r10-reconciled.json"
+    ],
+    "checks": [
+      {
+        "id": "free",
+        "argv": [
+          "df",
+          "-k",
+          "/System/Volumes/Data"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Actual internal capacity and private mount/verified relocation evidence",
+        "phase": "post",
+        "timeout_sec": 60
+      }
+    ]
+  },
+  {
+    "id": "T012",
+    "priority": "P1",
+    "depends_on": [],
+    "objective": "I009/I033 real devices",
+    "instruction": "tasks/T012.md",
+    "write_allowlist": [],
+    "inputs": [],
+    "checks": [
+      {
+        "id": "device",
+        "argv": [
+          "adb",
+          "devices",
+          "-l"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Actual authorized ARM64 physical endpoint and dual direction evidence",
+        "phase": "post",
+        "timeout_sec": 60
+      }
+    ]
+  },
+  {
+    "id": "T018",
+    "priority": "P0",
+    "kind": "FINAL_REGRESSION",
+    "depends_on": [
+      "T019",
+      "T020",
+      "T010",
+      "T012"
+    ],
+    "objective": "Final real product acceptance",
+    "instruction": "tasks/T018.md",
+    "write_allowlist": [],
+    "inputs": [
+      "evidence/r10-reconciled.json"
+    ],
+    "checks": [
+      {
+        "id": "pr",
+        "argv": [
+          "gh",
+          "pr",
+          "view",
+          "3",
+          "--repo",
+          "juhjuhx/DroidBridge",
+          "--json",
+          "headRefOid,isDraft,state,statusCheckRollup"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Actual final SHA and all independent acceptance gates verified",
+        "phase": "post",
+        "timeout_sec": 60
+      }
+    ]
+  }
+]

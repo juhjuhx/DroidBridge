@@ -1,0 +1,65 @@
+{
+  "schema": "droidbridge-cloud-observation/1",
+  "source_sha": "015c9bacdb842448e481507d0ae7bb1996e7e5ff",
+  "pr": 3,
+  "run": 49461662673,
+  "attempt": 2,
+  "ios_run": 49461673466,
+  "discovery_run": 49300878308,
+  "platform_jobs": {
+    "android": {
+      "id": 152404411604,
+      "conclusion": "failure",
+      "error": "HTTP 429 from repo.maven.apache.org; kotlin-gradle-plugin 2.0.20 POM"
+    },
+    "macos": {
+      "id": 152404411168,
+      "conclusion": "success"
+    },
+    "android_emulator": {
+      "id": 152404410781,
+      "conclusion": "success"
+    },
+    "windows": {
+      "id": 152404473930,
+      "conclusion": "success"
+    },
+    "linux_x64": {
+      "id": 152404468831,
+      "conclusion": "success"
+    },
+    "linux_arm64": {
+      "id": 152404413436,
+      "conclusion": "success"
+    },
+    "ios": {
+      "id": 152259999739,
+      "conclusion": "success"
+    }
+  },
+  "artifact_ids": [
+    16863030343,
+    16862282044,
+    16843162462,
+    16841794289,
+    16841714592,
+    16843593422
+  ],
+  "physical": {
+    "pass": 0,
+    "partial": 2,
+    "not_run": 73,
+    "source": "Builder receipt, not physical re-verification"
+  },
+  "local_storage": {
+    "status": "BLOCKED",
+    "source": "Builder receipt; no local access",
+    "reclaimed_bytes": 0
+  },
+  "limitations": [
+    "artifact metadata verified, bytes not read",
+    "branch QA ephemeral signing",
+    "physical endpoints not available",
+    "no actual worker dispatch"
+  ]
+}
