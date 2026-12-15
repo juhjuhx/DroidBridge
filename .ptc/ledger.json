@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 3,
+  "generation": 4,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -42,8 +42,8 @@
       "publication_evidence": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7730436723",
       "dispatch_operation": null,
       "worker": null,
-      "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7731206335",
-      "blocker": "Aggregate R11 gate blocked by T010/T012; T019 receipt readback and T020 exact scoped hosted build independently verified. Worker admission/lease and quiescence unverified; no new writer or integration until confirmed. T018 not executed. Product target remains base.",
+      "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735495294",
+      "blocker": "R11 reviewed workflow delta is present on target branch at exact candidate SHA. Aggregate BLOCKED: T010 external storage, T012 physical interoperability, T016 full same-SHA QA and independent artifact verification outstanding; T018 HELD. Writer lease matched reported terminal receipt; local process quiescence/release cannot be independently observed. No new writer admission.",
       "issue": 1,
       "head_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
       "result_evidence": "https://github.com/juhjuhx/DroidBridge/actions/runs/49515435815",
@@ -66,8 +66,8 @@
         "cache_restore": "MISS",
         "cache_save": "SUCCESS",
         "artifact_bytes_independently_downloaded": false,
-        "worker_lease_confirmed": false,
-        "product_integrated": false,
+        "worker_lease_confirmed": true,
+        "product_integrated": true,
         "artifact_inventory": {
           "observed_on": "2026-12-15",
           "classification": "GITHUB_METADATA_ONLY_MIXED_SHA",
@@ -154,7 +154,41 @@
           ],
           "bytes_verified": false,
           "policy": "Retain durable metadata in GitHub; before expiration preserve unique evidence only in approved storage, otherwise reproduce exact SHA on demand. No bulk download to internal SSD; no release or retention setting changes. No cross-SHA same-source PASS."
-        }
+        },
+        "development_target_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+        "integration_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735519100",
+        "terminal_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7735495294",
+        "worker_lease_confirmation_scope": "Receipt matches ledger; local process liveness and explicit post-integration release not independently verified.",
+        "same_sha_runs": [
+          {
+            "id": 49543991077,
+            "name": "Native discovery regression",
+            "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+            "branch": "native-android/device-discovery",
+            "status": "in_progress",
+            "conclusion": null,
+            "event": "pull_request",
+            "attempt": 1
+          },
+          {
+            "id": 49515435815,
+            "name": "Hosted platform QA",
+            "source_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+            "branch": "ptc/task/db49-cloud/r11",
+            "status": "completed",
+            "conclusion": "success",
+            "event": "workflow_dispatch",
+            "attempt": 1
+          }
+        ],
+        "T016": "PENDING_SAME_SHA_ALL_PLATFORM_AND_IOS",
+        "physical_matrix": {
+          "total": 75,
+          "pass": 0,
+          "partial": 2,
+          "not_run": 73
+        },
+        "next_action": "Existing authorized writer only: reconcile exact-SHA runs; do not rerun R11 Android candidate or discovery. If no all-platform or iOS run exists, dispatch each missing existing standard-hosted workflow once on exact target ref, verify run IDs/head SHA; no old-run retries, paid resources, signing changes, or product edits. Record sanitized terminal evidence on Issue #1. T010/T012 independent gates."
       }
     }
   ]
