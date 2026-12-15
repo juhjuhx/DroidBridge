@@ -1,0 +1,30 @@
+{
+  "schema": "ptc-workpack/2.0",
+  "packet_id": "DROIDBRIDGE-R13-RELEASE",
+  "revision": 1,
+  "status": "READY",
+  "mode": "PTC_GUIDED",
+  "baseline": {
+    "kind": "git",
+    "identity": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+    "repo": "juhjuhx/DroidBridge",
+    "branch": "native-android/device-discovery",
+    "worktree_evidence": "Remote PR/head verified and worker release receipt reports clean local; recheck at pickup."
+  },
+  "files": {
+    "PROJECT.md": "8f2f8364a8db30e265f1557940025a8b3a6aa4801403688ee14445a776c46d0b",
+    "START.md": "2ab26078ab58626ba3e22a2e697ffb15aec53759c48870078df8d4954fb55965",
+    "checks/packet_check.py": "32cb727a3cf4627be26a0ba250e8ae80604ac08ac5da854d98667ab459da75f5",
+    "payload/README.draft.md": "22633c3998f01949f1725183935ddad602a26d50302a42d0c714ba6701f7d781",
+    "payload/release-notes.draft.md": "993c551be15a91282bce4b45c7e0431e51c32bc58fea726a25413826001fb315",
+    "payload/repo-about.json": "6de2f1269a2b80a2712bc18eb491bab0c1a9cf2d169c826d0858757fd078af3b",
+    "queue.json": "ea13ae11a59e7c0300da14ffa5813c34da8efc92a5d870b2e3a3246891d19dcb",
+    "sources.md": "3b914a26bcc5a693b7adadf24522b89294ea8dea5cece7c9a33c7567d62d591f",
+    "tasks/R13-01.md": "2ea2872a583722648e153e4825fe0d26c0d6fcf21cace0d1639499edd94b77dd",
+    "tasks/R13-02.md": "b8b4377f8739c1393dc2abf1f992a34cfc33b3d83662dec34cd4749ed3f35bc9",
+    "tasks/R13-03.md": "a75f9a8982db2d78716676012bd5f3a09b26f2d4432d117b7b2ae173b81ea898",
+    "tasks/R13-04.md": "c8fbd7be6e05c4ea2d35b26cccda96081230ecf0b25a882f37fc4f204294c434",
+    "tasks/R13-05.md": "e3aa12194380741f86bef04533d707174b6b64def14ee83949ebc4dc5663ad54",
+    "tasks/R13-06.md": "0080550246bb9346c5b1ec622e74b17fdae19675dcc71e919bdcc3e3bc041c48"
+  }
+}

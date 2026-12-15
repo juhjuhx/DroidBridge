@@ -1,0 +1,7 @@
+{
+  "status": "DRAFT_FOR_CONTROLLER_AFTER_FINAL_CANDIDATE",
+  "current": "Local-first cross-platform file sharing for Android, iOS, Windows, macOS and Linux, powered by Rust.",
+  "proposed": "Local-first original-file sharing across Android, iOS, Windows, macOS and Linux. Rust core, LocalSend-compatible LAN transfer and browser guest access. QA preview.",
+  "topics_policy": "Preserve existing topics until final capability audit; do not claim optional protocols are supported universally.",
+  "apply": "Controller after final candidate using authorized GitHub UI or gh repo edit --description; read back. Remove QA preview wording only when original release gates passed."
+}

@@ -1,0 +1,292 @@
+[
+  {
+    "id": "R13-01",
+    "priority": "P0",
+    "depends_on": [],
+    "objective": "Claim and SHA-bound full audit",
+    "instruction": "tasks/R13-01.md",
+    "write_allowlist": [],
+    "inputs": [],
+    "checks": [
+      {
+        "id": "observable",
+        "argv": [
+          "git",
+          "rev-parse",
+          "HEAD"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+        "phase": "post",
+        "timeout_sec": 90
+      }
+    ]
+  },
+  {
+    "id": "R13-02",
+    "priority": "P0",
+    "depends_on": [
+      "R13-01"
+    ],
+    "objective": "Evidence-bound minimal product fixes",
+    "instruction": "tasks/R13-02.md",
+    "write_allowlist": [
+      "crates/adapters/Cargo.toml",
+      "crates/adapters/src/airdrop.rs",
+      "crates/adapters/src/airdrop_send.rs",
+      "crates/adapters/src/ble.rs",
+      "crates/adapters/src/cdp.rs",
+      "crates/adapters/src/discovery.rs",
+      "crates/adapters/src/guest.rs",
+      "crates/adapters/src/lib.rs",
+      "crates/adapters/src/localsend.rs",
+      "crates/adapters/src/localsend_discovery.rs",
+      "crates/adapters/src/mdns.rs",
+      "crates/adapters/src/obex.rs",
+      "crates/adapters/src/obex_bluez.rs",
+      "crates/adapters/src/owly.rs",
+      "crates/adapters/src/owly/tests.rs",
+      "crates/adapters/src/quickshare.rs",
+      "crates/adapters/tests/localsend_loopback.rs",
+      "crates/core/Cargo.toml",
+      "crates/core/src/error.rs",
+      "crates/core/src/lib.rs",
+      "crates/core/src/registry.rs",
+      "crates/core/src/route.rs",
+      "crates/core/src/session.rs",
+      "crates/core/src/source.rs",
+      "crates/core/src/spool.rs",
+      "crates/core/src/storage.rs",
+      "crates/core/src/types.rs",
+      "crates/daemon/Cargo.toml",
+      "crates/daemon/src/airdrop.rs",
+      "crates/daemon/src/airdrop_tls.rs",
+      "crates/daemon/src/api.rs",
+      "crates/daemon/src/app.rs",
+      "crates/daemon/src/archive.rs",
+      "crates/daemon/src/consent.rs",
+      "crates/daemon/src/guest_access.rs",
+      "crates/daemon/src/lib.rs",
+      "crates/daemon/src/main.rs",
+      "crates/daemon/tests/daemon_transfer_e2e.rs",
+      "crates/daemon/tests/native_stage.rs",
+      "crates/mobile/Cargo.toml",
+      "crates/mobile/src/lib.rs",
+      "crates/platform/Cargo.toml",
+      "crates/platform/src/handoff.rs",
+      "crates/platform/src/handoff/windows.rs",
+      "crates/platform/src/hotspot.rs",
+      "crates/platform/src/lib.rs",
+      "crates/platform/src/link.rs",
+      "crates/platform/src/net.rs",
+      "crates/platform/src/picker.rs",
+      "crates/platform/src/radio.rs",
+      "platform/android/app/build.gradle",
+      "platform/android/app/src/main/AndroidManifest.xml",
+      "platform/android/app/src/main/java/com/dropbridge/app/BridgeJni.kt",
+      "platform/android/app/src/main/java/com/dropbridge/app/DropBridgeActivity.kt",
+      "platform/android/app/src/main/java/com/dropbridge/app/ExportStream.java",
+      "platform/android/app/src/main/java/com/dropbridge/app/NativeStage.kt",
+      "platform/android/app/src/main/java/com/dropbridge/app/ReceivedExport.kt",
+      "platform/android/app/src/main/java/com/dropbridge/app/SafTreeImport.kt",
+      "platform/android/app/src/main/java/com/dropbridge/app/TransferService.kt",
+      "platform/android/app/src/main/java/com/dropbridge/app/TreeArchive.java",
+      "platform/android/app/src/main/res/drawable/ic_stat_dropbridge.xml",
+      "platform/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+      "platform/android/app/src/main/res/values/icon_colors.xml",
+      "platform/android/app/src/main/res/values/styles.xml",
+      "platform/android/app/src/main/res/xml/network_security_config.xml",
+      "platform/android/app/src/main/res/xml/received_share_paths.xml",
+      "platform/android/build.gradle",
+      "platform/android/gradle.properties",
+      "platform/android/gradle/wrapper/gradle-wrapper.properties",
+      "platform/android/settings.gradle",
+      "platform/ios/DropBridge/DropBridgeApp.swift",
+      "platform/ios/DropBridge/DropBridgeRuntime.swift",
+      "platform/ios/DropBridge/DropBridgeView.swift",
+      "platform/ios/DropBridge/NativeShare.swift",
+      "platform/ios/DropBridge/ReceivedFilePicker.swift",
+      "platform/ios/DropBridge/ReceivedFiles.swift",
+      "platform/ios/DropBridge/ShareSource.swift",
+      "platform/ios/DropBridge/SimulatorGeometry.swift",
+      "platform/ios/DropBridge/include/dropbridge.h",
+      "platform/ios/Info.plist",
+      "platform/ios/project.yml",
+      "platform/linux/start-dropbridge.sh",
+      "platform/macos/DropBridge.app/Contents/Info.plist",
+      "platform/macos/ShareHelper.swift",
+      "platform/windows/standalone/build.sh",
+      "platform/windows/standalone/kernel32.def",
+      "platform/windows/standalone/launcher.c",
+      "platform/windows/standalone/shell32.def",
+      "platform/windows/standalone/user32.def",
+      "platform/windows/standalone/winhttp.def",
+      "platform/windows/standalone/驗證啟動.ps1",
+      "platform/windows/start-dropbridge.cmd",
+      "scripts/test-android-emulator.py",
+      "scripts/test-build-storage.py",
+      "scripts/test-desktop-runtime.py",
+      "scripts/test-ios-simulator.sh",
+      "scripts/test-webui-navigation.py",
+      "web/app.js",
+      "web/guest.js",
+      "web/index.html",
+      "web/style.css"
+    ],
+    "inputs": [],
+    "checks": [
+      {
+        "id": "observable",
+        "argv": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Diff check clean; actual exit 0",
+        "phase": "post",
+        "timeout_sec": 90
+      }
+    ]
+  },
+  {
+    "id": "R13-03",
+    "priority": "P1",
+    "depends_on": [
+      "R13-02"
+    ],
+    "objective": "Controller documentation checkpoint and final source freeze",
+    "instruction": "tasks/R13-03.md",
+    "write_allowlist": [
+      "README.md",
+      "CONTRACT.md",
+      "docs/cloud-build.md",
+      "docs/05_QA/interop.csv",
+      "docs/upstream-candidates.json",
+      "docs/upstream-lock.json",
+      "docs/owly-airdrop-integration.md",
+      "platform/android/README.md",
+      "platform/ios/BUILD.md",
+      "platform/ios/README.md",
+      "platform/linux/README.md",
+      "platform/macos/README.md",
+      "platform/windows/README.md"
+    ],
+    "inputs": [
+      "payload/README.draft.md",
+      "payload/repo-about.json"
+    ],
+    "checks": [
+      {
+        "id": "observable",
+        "argv": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Documentation diff check clean; actual exit 0",
+        "phase": "post",
+        "timeout_sec": 90
+      }
+    ]
+  },
+  {
+    "id": "R13-04",
+    "priority": "P0",
+    "depends_on": [
+      "R13-03"
+    ],
+    "objective": "Exact candidate cloud QA, source and signatures",
+    "instruction": "tasks/R13-04.md",
+    "write_allowlist": [],
+    "inputs": [],
+    "checks": [
+      {
+        "id": "observable",
+        "argv": [
+          "gh",
+          "pr",
+          "view",
+          "3",
+          "--repo",
+          "juhjuhx/DroidBridge",
+          "--json",
+          "headRefOid,statusCheckRollup"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Actual exact final candidate evidence reconciled",
+        "phase": "post",
+        "timeout_sec": 90
+      }
+    ]
+  },
+  {
+    "id": "R13-05",
+    "priority": "P1",
+    "depends_on": [
+      "R13-01"
+    ],
+    "objective": "Verified migration, physical and performance",
+    "instruction": "tasks/R13-05.md",
+    "write_allowlist": [],
+    "inputs": [],
+    "checks": [
+      {
+        "id": "observable",
+        "argv": [
+          "df",
+          "-k",
+          "/System/Volumes/Data"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Actual authorized physical/storage/performance evidence; all original obligations satisfied",
+        "phase": "post",
+        "timeout_sec": 90
+      }
+    ]
+  },
+  {
+    "id": "R13-06",
+    "priority": "P0",
+    "depends_on": [
+      "R13-01",
+      "R13-02",
+      "R13-03",
+      "R13-04",
+      "R13-05"
+    ],
+    "objective": "Final independent product acceptance and publication decision",
+    "instruction": "tasks/R13-06.md",
+    "write_allowlist": [],
+    "inputs": [
+      "payload/release-notes.draft.md"
+    ],
+    "checks": [
+      {
+        "id": "observable",
+        "argv": [
+          "gh",
+          "pr",
+          "view",
+          "3",
+          "--repo",
+          "juhjuhx/DroidBridge",
+          "--json",
+          "headRefOid,isDraft,state,statusCheckRollup"
+        ],
+        "cwd": ".",
+        "expected_exit": 0,
+        "expected": "Controller independent final gate accepted at exact SHA",
+        "phase": "post",
+        "timeout_sec": 90
+      }
+    ],
+    "kind": "FINAL_REGRESSION"
+  }
+]

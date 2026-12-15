@@ -1,0 +1,17 @@
+# Evidence sources
+- https://github.com/juhjuhx/DroidBridge/pull/3
+- https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7739545149 (explicit release acknowledgment)
+- https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7739400278 (controller byte audit)
+- https://github.com/juhjuhx/DroidBridge/blob/fac421cd047c98ff7ca30435539f6804e5ab8d8a/.ptc/continuations/DROIDBRIDGE-V45-PR3/r11/artifact-audit/artifact-byte-receipt-v2.json
+- https://github.com/juhjuhx/DroidBridge/blob/fac421cd047c98ff7ca30435539f6804e5ab8d8a/.ptc/continuations/DROIDBRIDGE-V45-PR3/r11/Astra-handoff-g8.md
+- https://github.com/juhjuhx/DroidBridge/tree/9b7ad2a5025fdac99f3a6a8fa7c4d9ea74b745b5/.ptc/packets/DROIDBRIDGE-V45-PR3/r11/tasks/T018.md
+- https://github.com/juhjuhx/DroidBridge/blob/8d69c425928f178e77e5ee2e67b82e2ae7ddb853/docs/01_SPEC/MASTER_REPORT.md
+- https://github.com/juhjuhx/DroidBridge/blob/8d69c425928f178e77e5ee2e67b82e2ae7ddb853/CONTRACT.md
+- https://github.com/juhjuhx/DroidBridge/blob/8d69c425928f178e77e5ee2e67b82e2ae7ddb853/docs/05_QA/interop.csv
+- https://github.com/juhjuhx/DroidBridge/blob/8d69c425928f178e77e5ee2e67b82e2ae7ddb853/scripts/source_sha.py#L24-L30 (README included)
+- https://github.com/juhjuhx/DroidBridge/blob/8d69c425928f178e77e5ee2e67b82e2ae7ddb853/docs/upstream-lock.json
+- https://github.com/juhjuhx/DroidBridge/blob/8d69c425928f178e77e5ee2e67b82e2ae7ddb853/docs/cloud-build.md
+- https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+- https://docs.github.com/en/actions/reference/limits
+- https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository
+- https://cli.github.com/manual/gh_release_create
