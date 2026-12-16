@@ -180,11 +180,15 @@ pub extern "C" fn dropbridge_stage_append(
     bytes: *const u8,
     len: usize,
 ) -> *mut c_char {
-    if id.is_null() || bytes.is_null() {
+    if id.is_null() || (len != 0 && bytes.is_null()) || len > isize::MAX as usize {
         return std::ptr::null_mut();
     }
     let id = unsafe { CStr::from_ptr(id) }.to_string_lossy().into_owned();
-    let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
+    let slice = if len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(bytes, len) }
+    };
     let result = with_app(|app| app.append_native_stage(&id, slice)).unwrap_or(Err(
         bridge_core::BridgeError::Protocol("runtime not started".into()),
     ));
@@ -235,6 +239,76 @@ pub extern "C" fn dropbridge_stop() {
             }
         });
         service.executor.shutdown_timeout(Duration::from_secs(1));
+    }
+}
+
+#[cfg(any(feature = "android-jni", test))]
+fn checked_chunk<T>(
+    length: Result<i32, &'static str>,
+    copy: impl FnOnce(&mut [i8]) -> Result<(), &'static str>,
+    append: impl FnOnce(&[i8]) -> T,
+) -> Result<T, &'static str> {
+    let len = usize::try_from(length?).map_err(|_| "invalid array length")?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len).map_err(|_| "stage allocation failed")?;
+    bytes.resize(len, 0);
+    if len > 0 {
+        copy(&mut bytes)?;
+    }
+    Ok(append(&bytes))
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::*;
+
+    #[test]
+    fn failed_conversion_never_appends() {
+        for length in [Err("length"), Ok(-1), Ok(2)] {
+            let result: Result<(), _> = checked_chunk(length, |buf| {
+                buf[0] = 42;
+                Err("copy")
+            }, |_| panic!("invalid chunk reached storage"));
+            assert!(result.is_err());
+        }
+        checked_chunk(Ok(2), |buf| {
+            buf.copy_from_slice(&[0, -1]);
+            Ok(())
+        }, |bytes| assert_eq!(bytes, &[0, -1])).unwrap();
+        checked_chunk(Ok(0), |_| panic!("empty copy"), |bytes| assert!(bytes.is_empty())).unwrap();
+    }
+
+    #[test]
+    fn partial_copy_error_allows_clean_abort() {
+        let root = std::env::temp_dir().join(format!("stage-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir(&root).unwrap();
+        let app = App::new(config(root.to_str().unwrap(), 0));
+        let id = app.begin_native_stage("binary", 4).unwrap();
+        app.append_native_stage(&id, &[0, 255]).unwrap();
+        let result = checked_chunk(Ok(2), |buf| {
+            buf[0] = 7;
+            Err("copy")
+        }, |buf| app.append_native_stage(&id, &[buf[0] as u8, buf[1] as u8]));
+        assert!(result.is_err());
+        let part = root.join("received").join(format!(".native-stage-{id}"));
+        assert_eq!(std::fs::read(&part).unwrap(), [0, 255]);
+        assert!(app.abort_native_stage(&id));
+        assert!(!part.exists());
+        assert!(app.sources.all().is_empty());
+        assert_eq!(app.storage.active_count(), 0);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn null_bytes_only_allowed_for_empty_append() {
+        let id = CString::new("absent").unwrap();
+        assert!(dropbridge_stage_append(id.as_ptr(), std::ptr::null(), 1).is_null());
+        let response = dropbridge_stage_append(id.as_ptr(), std::ptr::null(), 0);
+        assert!(!response.is_null());
+        let json = unsafe { CStr::from_ptr(response) }.to_str().unwrap();
+        assert!(serde_json::from_str::<Value>(json).unwrap()["error"].is_string());
+        dropbridge_free_string(response);
     }
 }
 
@@ -300,6 +374,41 @@ mod android {
             .unwrap_or(std::ptr::null_mut())
     }
 
+    fn stage_call(
+        env: &mut JNIEnv,
+        raw: jstring,
+        call: impl FnOnce(&mut JNIEnv, &CStr) -> Result<*mut c_char, &'static str>,
+    ) -> jstring {
+        let result = (|| {
+            if raw.is_null() {
+                return Err("missing stage argument");
+            }
+            let object = unsafe { jni::objects::JString::from_raw(raw) };
+            let text: String = env.get_string(&object).map_err(|_| "stage string conversion failed")?.into();
+            let arg = CString::new(text).map_err(|_| "invalid stage argument")?;
+            let ptr = call(env, &arg)?;
+            if ptr.is_null() {
+                return Err("stage operation failed");
+            }
+            // All staging replies originate from CString::into_raw in this library.
+            let reply = unsafe { CString::from_raw(ptr) };
+            env.new_string(reply.to_string_lossy().as_ref())
+                .map(|s| s.into_raw())
+                .map_err(|_| "stage response conversion failed")
+        })();
+        match result {
+            Ok(value) => value,
+            Err(message) => {
+                if matches!(env.exception_check(), Ok(false)) {
+                    if let Err(error) = env.throw_new("java/io/IOException", message) {
+                        eprintln!("DropBridge: cannot raise staging exception: {error}");
+                    }
+                }
+                std::ptr::null_mut()
+            }
+        }
+    }
+
     #[no_mangle]
     pub extern "system" fn Java_com_dropbridge_app_BridgeJni_stageBegin(
         mut env: JNIEnv,
@@ -307,25 +416,10 @@ mod android {
         name: jstring,
         size: jni::sys::jlong,
     ) -> jstring {
-        let object = unsafe { jni::objects::JObject::from_raw(name) };
-        let name: String = env
-            .get_string((&object).into())
-            .map(|s| s.into())
-            .unwrap_or_default();
-        let cname = CString::new(name).unwrap();
-        let ptr = dropbridge_stage_begin(cname.as_ptr(), size as u64);
-        let value = if ptr.is_null() {
-            "{\"error\":\"stage failed\"}".to_string()
-        } else {
-            let text = unsafe { CStr::from_ptr(ptr) }
-                .to_string_lossy()
-                .into_owned();
-            dropbridge_free_string(ptr);
-            text
-        };
-        env.new_string(value)
-            .map(|s| s.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+        stage_call(&mut env, name, |_, name| {
+            let size = u64::try_from(size).map_err(|_| "invalid stage size")?;
+            Ok(dropbridge_stage_begin(name.as_ptr(), size))
+        })
     }
 
     #[no_mangle]
@@ -335,36 +429,17 @@ mod android {
         id: jstring,
         bytes: jni::sys::jbyteArray,
     ) -> jstring {
-        let id_object = unsafe { jni::objects::JObject::from_raw(id) };
-        let id: String = env
-            .get_string((&id_object).into())
-            .map(|s| s.into())
-            .unwrap_or_default();
-        let array = unsafe { jni::objects::JByteArray::from_raw(bytes) };
-        let len = env.get_array_length(&array).unwrap_or(0) as usize;
-        let mut buf = vec![0i8; len];
-        if len > 0 {
-            let _ = env.get_byte_array_region(&array, 0, &mut buf);
-        }
-        let cid = CString::new(id).unwrap();
-        let byte_ptr = if len == 0 {
-            std::ptr::null()
-        } else {
-            buf.as_ptr() as *const u8
-        };
-        let ptr = dropbridge_stage_append(cid.as_ptr(), byte_ptr, len);
-        let value = if ptr.is_null() {
-            "{\"error\":\"append failed\"}".to_string()
-        } else {
-            let text = unsafe { CStr::from_ptr(ptr) }
-                .to_string_lossy()
-                .into_owned();
-            dropbridge_free_string(ptr);
-            text
-        };
-        env.new_string(value)
-            .map(|s| s.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+        stage_call(&mut env, id, |env, id| {
+            if bytes.is_null() {
+                return Err("missing stage bytes");
+            }
+            let array = unsafe { jni::objects::JByteArray::from_raw(bytes) };
+            checked_chunk(
+                env.get_array_length(&array).map_err(|_| "array length unavailable"),
+                |buf| env.get_byte_array_region(&array, 0, buf).map_err(|_| "array copy failed"),
+                |buf| dropbridge_stage_append(id.as_ptr(), buf.as_ptr().cast(), buf.len()),
+            )
+        })
     }
 
     #[no_mangle]
@@ -373,25 +448,7 @@ mod android {
         _class: JClass,
         id: jstring,
     ) -> jstring {
-        let object = unsafe { jni::objects::JObject::from_raw(id) };
-        let id: String = env
-            .get_string((&object).into())
-            .map(|s| s.into())
-            .unwrap_or_default();
-        let cid = CString::new(id).unwrap();
-        let ptr = dropbridge_stage_finish(cid.as_ptr());
-        let value = if ptr.is_null() {
-            "{\"error\":\"finish failed\"}".to_string()
-        } else {
-            let text = unsafe { CStr::from_ptr(ptr) }
-                .to_string_lossy()
-                .into_owned();
-            dropbridge_free_string(ptr);
-            text
-        };
-        env.new_string(value)
-            .map(|s| s.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+        stage_call(&mut env, id, |_, id| Ok(dropbridge_stage_finish(id.as_ptr())))
     }
 
     #[no_mangle]
@@ -400,25 +457,7 @@ mod android {
         _class: JClass,
         id: jstring,
     ) -> jstring {
-        let object = unsafe { jni::objects::JObject::from_raw(id) };
-        let id: String = env
-            .get_string((&object).into())
-            .map(|s| s.into())
-            .unwrap_or_default();
-        let cid = CString::new(id).unwrap();
-        let ptr = dropbridge_stage_abort(cid.as_ptr());
-        let value = if ptr.is_null() {
-            "{\"aborted\":false}".to_string()
-        } else {
-            let text = unsafe { CStr::from_ptr(ptr) }
-                .to_string_lossy()
-                .into_owned();
-            dropbridge_free_string(ptr);
-            text
-        };
-        env.new_string(value)
-            .map(|s| s.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+        stage_call(&mut env, id, |_, id| Ok(dropbridge_stage_abort(id.as_ptr())))
     }
 
     #[no_mangle]

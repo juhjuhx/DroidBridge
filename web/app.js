@@ -132,6 +132,7 @@ let hotspotPhase = 'idle';
 let hotspotBusy = false;
 let hotspotRevision = 0;
 async function refresh() {
+  if (stopping) return;
   if (refreshing) { refreshQueued = true; return; }
   refreshing = true;
   const requestedSourceRevision = sourceRevision;
@@ -148,6 +149,7 @@ async function refresh() {
         return { available: false };
       }),
     ]);
+    if (stopping) return;
     el('native-pick').hidden = el('folder-pick').hidden = !status.nativeFilePicker;
     nativeSystemShare = status.nativeSystemShare === true;
     el('shutdown').hidden = !status.canShutdown;
@@ -289,6 +291,7 @@ async function refresh() {
       ...(consentData.history || []).map(h =>
         node('div', `incoming ${h.sender} · ${h.files.join(', ')} · ${h.decision}`, 'row'))], 'historyEmpty');
   } catch (error) {
+    if (stopping) return;
     renderTargets([], [], true);
     el('connection').textContent = controller.signal.aborted ? t('snapshotTimeout') : `error: ${error.message}`;
     for (const id of ['peers', 'transfers', 'consents', 'history']) {
@@ -663,7 +666,7 @@ el('stop-guest').onclick = async () => {
 let lastAnnouncement = Date.now();
 async function rescan(automatic = false) {
   const buttons = [el('rescan'), el('target-rescan')];
-  if (stopped || buttons[0].disabled) return;
+  if (stopping || buttons[0].disabled) return;
   lastAnnouncement = Date.now();
   const notices = [el('discovery-feedback'), el('target-scan-feedback')];
   for (const button of buttons) button.disabled = true;
@@ -717,15 +720,21 @@ el('settings-form').addEventListener('submit', async event => {
   } catch (error) { el('connection').textContent = error.message; }
 });
 
-let stopped = false;
+let stopping = false;
 el('shutdown').onclick = async () => {
   if (!confirm('結束 DropBridge？進行中的傳輸將中止。')) return;
+  const button = el('shutdown');
+  button.disabled = true;
   try {
-    await api('/api/shutdown', { method: 'POST' });
-    stopped = true;
+    const reply = await api('/api/shutdown', { method: 'POST' });
+    if (reply.stopping !== true) throw new Error('未確認結束請求');
+    stopping = true;
     disconnectStream();
-    el('connection').textContent = '已結束 DropBridge，可重新開啟應用程式。';
-  } catch (error) { el('connection').textContent = error.message; }
+    el('connection').textContent = '正在結束 DropBridge…';
+  } catch (error) {
+    button.disabled = false;
+    el('connection').textContent = error.message;
+  }
 };
 let source;
 let reconnectPoll;
@@ -735,7 +744,7 @@ function disconnectStream() {
   source = null;
 }
 function stream() {
-  if (stopped || source) return;
+  if (stopping || source) return;
   source = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
   source.onmessage = event => {
     const message = JSON.parse(event.data);
@@ -768,7 +777,7 @@ document.addEventListener('visibilitychange', () => {
     hiddenAt = Date.now();
     return;
   }
-  if (hiddenAt === undefined || stopped) return;
+  if (hiddenAt === undefined || stopping) return;
   const elapsed = Date.now() - hiddenAt;
   hiddenAt = undefined;
   refresh();

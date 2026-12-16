@@ -284,6 +284,24 @@ def endpoint(args):
                         daemon.kill()
 
 
+def verify_shutdown_ack(page, address):
+    open_management(page, address)
+    page.locator("#nav-settings").click()
+    page.on("dialog", lambda dialog: dialog.accept())
+    button = page.locator("#shutdown")
+    page.route("**/api/shutdown", lambda route: route.fulfill(status=503, body="busy"), times=1)
+    button.click()
+    expect(page.locator("#connection")).to_contain_text("busy")
+    expect(button).to_be_enabled()
+    # Keep the real daemon alive after ACK to distinguish request from exit.
+    page.route("**/api/shutdown", lambda route: route.fulfill(json={"stopping": True}), times=1)
+    button.click()
+    expect(page.locator("#connection")).to_have_text("正在結束 DropBridge…")
+    expect(button).to_be_disabled()
+    page.evaluate("refresh()")
+    expect(page.locator("#connection")).to_have_text("正在結束 DropBridge…")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("daemon", type=Path)
@@ -301,6 +319,7 @@ def main():
                     page.close()
             with endpoint(args) as (destination, received):
                 verify_local_transfer(browser, address, destination, received, reverse_received)
+            verify_shutdown_ack(browser.new_page(), address)
         finally:
             browser.close()
 

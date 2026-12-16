@@ -852,7 +852,7 @@ impl App {
         let mut stages = self.native_stages.lock().unwrap();
         let stage = stages.get_mut(id).ok_or(BridgeError::InvalidFilename)?;
         let ceiling = if stage.size == 0 {
-            self.storage.limits().max_file_bytes
+            self.storage.limits().max_file_bytes.min(stage.reservation.size())
         } else {
             stage.size
         };
@@ -884,6 +884,7 @@ impl App {
                 stage.size, stage.written
             )));
         }
+        stage.reservation.shrink_to(stage.written.max(1))?;
         let target =
             bridge_core::Spool::new(self.config.share_dir.clone()).publish(&stage.part, &stage.name)?;
         // Use the actual disambiguated filename: duplicate names must resolve

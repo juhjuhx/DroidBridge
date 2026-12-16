@@ -93,3 +93,80 @@ fn unknown_size_abort_zero_length_and_duplicate_names_are_safe() {
     assert_eq!(std::fs::read(pa).unwrap(), b"one");
     assert_eq!(std::fs::read(pb).unwrap(), b"two");
 }
+
+#[test]
+fn raising_limits_must_not_expand_an_existing_unknown_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(config(dir.path()));
+    app.storage.update_limits(bridge_core::StorageLimits {
+        max_file_bytes: 64,
+        max_active_bytes: 64,
+        ..app.storage.limits()
+    });
+    let id = app.begin_native_stage("budget.bin", 0).unwrap();
+    app.storage.update_limits(bridge_core::StorageLimits {
+        max_file_bytes: 128,
+        max_active_bytes: 128,
+        ..app.storage.limits()
+    });
+    assert!(app.append_native_stage(&id, &[0; 65]).is_err());
+    assert_eq!(app.storage.active_bytes(), 64);
+    assert_eq!(
+        std::fs::metadata(dir.path().join("spool").join(format!(".native-stage-{id}")))
+            .unwrap()
+            .len(),
+        0
+    );
+    app.append_native_stage(&id, &[42; 64]).unwrap();
+    let source = app.finish_native_stage(&id).unwrap();
+    assert!(app.sources.release(&source));
+    assert_eq!(app.storage.active_bytes(), 0);
+}
+
+#[test]
+fn native_budget_tracks_validated_bytes_until_last_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(config(dir.path()));
+    app.storage.update_limits(bridge_core::StorageLimits {
+        max_file_bytes: 64,
+        max_active_bytes: 64,
+        ..app.storage.limits()
+    });
+    for data in [&b"\x00\xffabcd"[..], &b""[..]] {
+        let id = app.begin_native_stage("sample.bin", 0).unwrap();
+        assert!(app.storage.reserve(1).is_err());
+        app.append_native_stage(&id, data).unwrap();
+        assert_eq!(app.storage.active_bytes(), 64);
+        let source = app.finish_native_stage(&id).unwrap();
+        let held = app.sources.get(&source).unwrap();
+        assert_eq!(
+            std::fs::read(held.local_path.as_ref().unwrap()).unwrap(),
+            data
+        );
+        let charge = (data.len() as u64).max(1);
+        assert_eq!(app.storage.active_bytes(), charge);
+        let rest = app.storage.reserve(64 - charge).unwrap();
+        assert!(app.storage.reserve(1).is_err());
+        assert!(app.sources.release(&source));
+        assert_eq!(app.storage.active_bytes(), 64);
+        drop(held);
+        drop(rest);
+        assert_eq!(app.storage.active_count(), 0);
+    }
+    let id = app.begin_native_stage("large", 0).unwrap();
+    assert!(app.append_native_stage(&id, &[0; 65]).is_err());
+    assert!(app.abort_native_stage(&id));
+    let id = app.begin_native_stage("short", 2).unwrap();
+    app.append_native_stage(&id, &[1]).unwrap();
+    assert!(app.finish_native_stage(&id).is_err());
+    let id = app.begin_native_stage("publish", 0).unwrap();
+    std::fs::remove_dir(dir.path().join("shared")).unwrap();
+    assert!(app.finish_native_stage(&id).is_err());
+    assert!(!dir
+        .path()
+        .join("spool")
+        .join(format!(".native-stage-{id}"))
+        .exists());
+    assert!(app.sources.all().is_empty());
+    assert_eq!(app.storage.active_bytes(), 0);
+}

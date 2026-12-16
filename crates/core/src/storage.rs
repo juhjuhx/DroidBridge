@@ -136,7 +136,6 @@ impl StorageGovernor {
                 id,
             }),
             part,
-            size,
         })
     }
 
@@ -200,11 +199,8 @@ impl Drop for ReservationLease {
 /// only when the last owner drops it. Metadata clones must not free quota.
 #[derive(Clone, Debug)]
 pub struct Reservation {
-    // Kept solely for shared Drop ownership; the compiler cannot see that.
-    #[allow(dead_code)]
     lease: Arc<ReservationLease>,
     part: PathBuf,
-    size: u64,
 }
 
 impl Reservation {
@@ -212,7 +208,18 @@ impl Reservation {
         &self.part
     }
     pub fn size(&self) -> u64 {
-        self.size
+        self.lease.inner.lock().unwrap().active[&self.lease.id].0
+    }
+
+    /// Keep the original slot and lifetime while returning unused capacity.
+    pub fn shrink_to(&self, size: u64) -> Result<(), BridgeError> {
+        let mut inner = self.lease.inner.lock().unwrap();
+        let (charge, _) = inner.active.get_mut(&self.lease.id).ok_or(BridgeError::QuotaExceeded)?;
+        if size == 0 || size > *charge {
+            return Err(BridgeError::QuotaExceeded);
+        }
+        *charge = size;
+        Ok(())
     }
 }
 
@@ -233,6 +240,21 @@ mod tests {
                 min_free_bytes: 0,
             },
         )
+    }
+
+    #[test]
+    fn shrinking_is_shared_and_never_grows() {
+        let g = governor();
+        let original = g.reserve(64).unwrap();
+        let other = original.clone();
+        original.shrink_to(6).unwrap();
+        assert_eq!(other.size(), 6);
+        assert!(other.shrink_to(7).is_err());
+        assert!(other.shrink_to(0).is_err());
+        drop(original);
+        assert_eq!(g.active_bytes(), 6);
+        drop(other);
+        assert_eq!(g.active_bytes(), 0);
     }
 
     #[test]
