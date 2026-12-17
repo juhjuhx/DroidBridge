@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 13,
+  "generation": 14,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -365,7 +365,7 @@
       "base_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
       "priority": "P0",
       "kind": "BUILD",
-      "state": "READY",
+      "state": "BLOCKED",
       "attempt": 0,
       "depends_on": [],
       "read_paths": [
@@ -512,16 +512,16 @@
         "physical:owner-mac-android"
       ],
       "branch": "ptc/task/db-r13-release/r1",
-      "lease": "7482a36fc1a874f1edaba3abfd39eda4a8f6eeef2e0c0a3e79bbc8b88c2b661d",
+      "lease": null,
       "publication_operation": "9c375151f66bbf8d86b73d9c74ccec89742f29eaa51e33cf816707a8bafa978c",
       "publication_evidence": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7739922966",
       "dispatch_operation": null,
-      "worker": "opencode:ses_d8bade464ffekV87oJzZCX9ecv",
-      "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7762281378",
-      "blocker": "Gen13 matching Issue #1 ACK required; formal signature and release remain held.",
+      "worker": null,
+      "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7809106557",
+      "blocker": "Active development closed; writer retired. Full source recovery, physical/performance, independent signature and integration/release gates open. No dispatch.",
       "issue": 1,
-      "head_sha": "b01a143e607fc58e6699ae5a47747510cdb1f155",
-      "result_evidence": null,
+      "head_sha": "43b27b7da19c5d9a0da5af22c74976d99de595f1",
+      "result_evidence": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7809106557",
       "observed_attempts": 0,
       "scoped_observation": {
         "admission": "G12_OC03_EXPLICIT_CI_PENDING_MATCHING_ACK",
@@ -661,6 +661,39 @@
             "settings changes",
             "paid runner"
           ]
+        },
+        "closeout": {
+          "decision": "KEEP_FREEZE_NO_FURTHER_DISPATCH",
+          "writer_release": {
+            "old_lease": "7482a36fc1a874f1edaba3abfd39eda4a8f6eeef2e0c0a3e79bbc8b88c2b661d",
+            "old_worker": "opencode:ses_d8bade464ffekV87oJzZCX9ecv",
+            "receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7809106557",
+            "local_quiescence": "WORKER_REPORTED",
+            "state": "RETIRED_AFTER_EXPLICIT_RELEASE"
+          },
+          "candidate": "43b27b7da19c5d9a0da5af22c74976d99de595f1",
+          "tree": "7e3c712201ffc5a4c91eb66ba62be07eb4b13699",
+          "hosted_qa": {
+            "jobs_pass": 7,
+            "qa_jobs": 6,
+            "qa_run": 50013404811,
+            "qa_attempt": 2,
+            "ios_jobs": 1,
+            "ios_run": 50013404685,
+            "ios_attempt": 1
+          },
+          "artifact_metadata_verified": 9,
+          "artifact_bytes": "BUILDER_REPORTED",
+          "handoff_zip_sha256": "0d4ca8855aa09eab08b1ffaf778048a07168d7a7096c50ae7b60909c84968f91",
+          "handoff_zip": "BUILDER_REPORTED_15_FILES_RESTORED; CONTROLLER_BYTES_NOT_ACQUIRED; SOURCE_RESTORE_NOT_EXECUTED",
+          "physical": {
+            "pass": 0,
+            "partial": 2,
+            "not_run": 73
+          },
+          "docs": "EXTERNAL_DRAFT_NOT_COMMITTED",
+          "release": "RELEASE_HOLD",
+          "next_action": "Owner preserve handoff ZIP and artifacts before expiry; no new worker or CI. Separate authorization for integration/signing/release; physical and performance gates remain."
         }
       }
     }
