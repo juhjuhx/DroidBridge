@@ -12,7 +12,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ABI=${1:-arm64-v8a}
 MODE=${2:-app}
 case "$ABI/$MODE" in
-  arm64-v8a/app) target=aarch64-linux-android; arch=arm64; machine='ARM aarch64';;
+  arm64-v8a/app|arm64-v8a/rc) target=aarch64-linux-android; arch=arm64; machine='ARM aarch64';;
   x86_64/app|x86_64/upgrade-pair) target=x86_64-linux-android; arch=x64; machine='x86-64';;
   *) echo 'usage: build-android.sh [arm64-v8a|x86_64] [app|upgrade-pair]' >&2; exit 2;;
 esac
@@ -33,11 +33,17 @@ file "$JNI/$ABI/libdropbridge_mobile.so" | grep -q "ELF 64-bit.*$machine" || {
 
 cd "$ROOT/platform/android"
 APK="$DROPBRIDGE_ANDROID_BUILD/app/outputs/apk/debug/app-debug.apk"
+gradle_task=assembleDebug
+if [ "$MODE" = rc ]; then
+  test -z "${DROPBRIDGE_QA_KEYSTORE:-}" || exit 2
+  gradle_task=assembleRelease
+  APK="$DROPBRIDGE_ANDROID_BUILD/app/outputs/apk/release/app-release-unsigned.apk"
+fi
 OUT=$DROPBRIDGE_OUTPUT_DIR
 mkdir -p "$OUT"
 build_apk() {
   name=$1; shift
-  dropbridge_run ./gradlew assembleDebug --no-daemon --max-workers=2 \
+  dropbridge_run ./gradlew "$gradle_task" --no-daemon --max-workers=2 \
     "-Djava.io.tmpdir=$TMPDIR" --project-cache-dir "$DROPBRIDGE_GRADLE_PROJECT_CACHE" \
     "-Pkotlin.project.persistent.dir=$DROPBRIDGE_GRADLE_PROJECT_CACHE/kotlin" "$@"
   test -f "$APK"
@@ -53,6 +59,7 @@ if [ "$MODE" = upgrade-pair ]; then
   build_apk DropBridge-x64-upgrade-baseline.apk -PdropbridgeUpgradeBaseline
 fi
 name="DropBridge-$arch-debug.apk"
+if [ "$MODE" = rc ]; then name=DropBridge-arm64-release-unsigned.apk; fi
 build_apk "$name"
 ( cd "$OUT" && shasum -a 256 "$name" > APK_SHA256.txt )
 cat "$OUT/APK_SHA256.txt"

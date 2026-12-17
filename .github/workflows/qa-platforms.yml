@@ -231,6 +231,28 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Build unsigned ARM64 Release separately
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export DROPBRIDGE_VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
+          export DROPBRIDGE_OUTPUT_DIR="$RUNNER_TEMP/arm64-rc"
+          sh scripts/build-android.sh arm64-v8a rc
+          apk="$DROPBRIDGE_OUTPUT_DIR/DropBridge-arm64-release-unsigned.apk"
+          unzip -t "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" > "$RUNNER_TEMP/rc-badging"
+          grep -F "package: name='com.dropbridge.app' versionCode='$DROPBRIDGE_VERSION_CODE'" "$RUNNER_TEMP/rc-badging"
+          if grep -q application-debuggable "$RUNNER_TEMP/rc-badging"; then exit 1; fi
+          unzip -p "$apk" lib/arm64-v8a/libdropbridge_mobile.so > "$RUNNER_TEMP/rc-jni.so"
+          file "$RUNNER_TEMP/rc-jni.so" | grep 'ARM aarch64'
+          python3 scripts/ci-receipt.py "$DROPBRIDGE_OUTPUT_DIR" arm64-v8a unsigned 'Release build, unsigned, not installable' DropBridge-arm64-release-unsigned.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DroidBridge-ARM64-RC-unsigned-${{ github.sha }}
+          path: ${{ runner.temp }}/arm64-rc/
+          if-no-files-found: error
+          retention-days: 14
       - name: Remove inactive Gradle cache locks
         if: success() && steps.gradle-modules.outputs.cache-hit != 'true'
         run: |

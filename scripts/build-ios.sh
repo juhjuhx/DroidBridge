@@ -64,12 +64,12 @@ cd "$project"
 xcodegen generate
 for sdk in $SDKS; do
   case "$sdk" in
-    iphoneos) dest=iOS; arch=arm64;;
-    iphonesimulator) dest='iOS Simulator'; arch=$SIMULATOR_ARCH;;
+    iphoneos) dest=iOS; arch=arm64; config=Release;;
+    iphonesimulator) dest='iOS Simulator'; arch=$SIMULATOR_ARCH; config=Debug;;
   esac
   dropbridge_run xcodebuild -project DropBridge.xcodeproj -scheme DropBridge -derivedDataPath "$DROPBRIDGE_IOS_DERIVED_DATA" \
-    -destination "generic/platform=$dest" -sdk "$sdk" -configuration Debug "ARCHS=$arch" CODE_SIGNING_ALLOWED=NO build
-  app="$DROPBRIDGE_IOS_DERIVED_DATA/Build/Products/Debug-$sdk/DropBridge.app"
+    -destination "generic/platform=$dest" -sdk "$sdk" -configuration "$config" "ARCHS=$arch" CODE_SIGNING_ALLOWED=NO build
+  app="$DROPBRIDGE_IOS_DERIVED_DATA/Build/Products/$config-$sdk/DropBridge.app"
   test -x "$app/DropBridge"
   file "$app/DropBridge"
   dropbridge_run ditto -c -k --keepParent "$app" "$OUT/DropBridge-$sdk-unsigned.app.zip"
