@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 11,
+  "generation": 12,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -518,13 +518,13 @@
       "dispatch_operation": null,
       "worker": "opencode:ses_d8bade464ffekV87oJzZCX9ecv",
       "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7762281378",
-      "blocker": "OC-01/R13-02 manual pickup requires matching Gen 11 Issue #1 Controller ACK; no writes unless both are verified. OC-03 CI and all device/final gates remain separate.",
+      "blocker": "Gen12 matching Issue ACK required; diagnostic CI and scoped cleanup authorized; final review/docs freeze/integration/release gates separate.",
       "issue": 1,
-      "head_sha": "8d69c425928f178e77e5ee2e67b82e2ae7ddb853",
+      "head_sha": "b01a143e607fc58e6699ae5a47747510cdb1f155",
       "result_evidence": null,
       "observed_attempts": 0,
       "scoped_observation": {
-        "admission": "G11_REQUIRES_MATCHING_ISSUE_ACK",
+        "admission": "G12_OC03_EXPLICIT_CI_PENDING_MATCHING_ACK",
         "reserved_for": "OpenCode ses_d8bade464ffekV87oJzZCX9ecv",
         "previous_writer_release": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7739545149",
         "previous_lease_retired": "5880d3e36edae63151c66ea460039efc160e1ca038d78060e7d10eb056434af2",
@@ -624,6 +624,14 @@
             "settings changes",
             "main or PR3 head writes"
           ]
+        },
+        "oc03": {
+          "candidate": "b01a143e607fc58e6699ae5a47747510cdb1f155",
+          "prior_comment": 7773145669,
+          "worker_diff_sha256": "12a19963e93181357944852588ecf5b010bb477398fe3308208d3bd0b6e73411",
+          "diff_status": "ACCEPTED_SCOPE_NOT_INDEPENDENT_HASH",
+          "dispatch": "AUTHORIZED_PENDING_ACK_NO_RUN",
+          "mission": ".ptc/continuations/DROIDBRIDGE-R13-RELEASE/r1/OC03-g12.md"
         }
       }
     }
