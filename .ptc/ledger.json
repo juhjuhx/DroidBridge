@@ -3,7 +3,7 @@
   "repo": "juhjuhx/DroidBridge",
   "control_branch": "ptc/control",
   "target_branch": "native-android/device-discovery",
-  "generation": 12,
+  "generation": 13,
   "tasks": [
     {
       "id": "db49-cloud",
@@ -382,8 +382,6 @@
         ".github/workflows/discovery.yml",
         ".github/workflows/qa-platforms.yml",
         ".github/workflows/ios.yml",
-        "CONTRACT.md",
-        "README.md",
         "crates/adapters/Cargo.toml",
         "crates/adapters/src/airdrop.rs",
         "crates/adapters/src/airdrop_send.rs",
@@ -434,11 +432,7 @@
         "crates/platform/src/net.rs",
         "crates/platform/src/picker.rs",
         "crates/platform/src/radio.rs",
-        "docs/05_QA/interop.csv",
-        "docs/cloud-build.md",
         "docs/owly-airdrop-integration.md",
-        "docs/upstream-candidates.json",
-        "docs/upstream-lock.json",
         "platform/android/README.md",
         "platform/android/app/build.gradle",
         "platform/android/app/src/main/AndroidManifest.xml",
@@ -495,7 +489,10 @@
         "web/app.js",
         "web/guest.js",
         "web/index.html",
-        "web/style.css"
+        "web/style.css",
+        "scripts/build-android.sh",
+        "scripts/build-ios.sh",
+        ".ptc/continuations/DROIDBRIDGE-R13-RELEASE/r1/FINAL06-g13.md"
       ],
       "write_paths": [
         "crates/core/src/storage.rs",
@@ -503,7 +500,10 @@
         "crates/daemon/tests/native_stage.rs",
         "crates/mobile/src/lib.rs",
         "scripts/test-webui-navigation.py",
-        "web/app.js"
+        "web/app.js",
+        "scripts/build-android.sh",
+        "scripts/build-ios.sh",
+        ".github/workflows/qa-platforms.yml"
       ],
       "scope_complete": true,
       "resources": [
@@ -518,7 +518,7 @@
       "dispatch_operation": null,
       "worker": "opencode:ses_d8bade464ffekV87oJzZCX9ecv",
       "worker_receipt": "https://github.com/juhjuhx/DroidBridge/issues/1#issuecomment-7762281378",
-      "blocker": "Gen12 matching Issue ACK required; diagnostic CI and scoped cleanup authorized; final review/docs freeze/integration/release gates separate.",
+      "blocker": "Gen13 matching Issue #1 ACK required; formal signature and release remain held.",
       "issue": 1,
       "head_sha": "b01a143e607fc58e6699ae5a47747510cdb1f155",
       "result_evidence": null,
@@ -632,6 +632,35 @@
           "diff_status": "ACCEPTED_SCOPE_NOT_INDEPENDENT_HASH",
           "dispatch": "AUTHORIZED_PENDING_ACK_NO_RUN",
           "mission": ".ptc/continuations/DROIDBRIDGE-R13-RELEASE/r1/OC03-g12.md"
+        },
+        "final06": {
+          "mission": ".ptc/continuations/DROIDBRIDGE-R13-RELEASE/r1/FINAL06-g13.md",
+          "prior_control": "91dddab543036ca761383e8271aca5d617500d17",
+          "owner_approval": "Sentinel_880ed1522bdc81919f7eb7e72ffc5f9f",
+          "candidate_parent": "b01a143e607fc58e6699ae5a47747510cdb1f155",
+          "added_paths": [
+            "scripts/build-android.sh",
+            "scripts/build-ios.sh",
+            ".github/workflows/qa-platforms.yml"
+          ],
+          "ci_dispatch": {
+            "only_new_authorized_candidate_sha": true,
+            "standard_free_only": true,
+            "qa-platforms.yml": 1,
+            "ios.yml": 1
+          },
+          "required_ack_marker": "PTC:DROIDBRIDGE:R13:FINAL06:G13",
+          "not_authorized": [
+            "main",
+            "PR3 head updates",
+            "new writer",
+            "force push",
+            "signing",
+            "tags",
+            "release",
+            "settings changes",
+            "paid runner"
+          ]
         }
       }
     }
